@@ -34,6 +34,7 @@ export class SchemaReadinessService implements OnModuleInit {
       await this.applyIncrementalSiteSettingsColumns();
       await this.applyPublicReservationServiceFeeToggleColumns();
       await this.applyPlatformCustomDomainsTable();
+      await this.applyRoomCategoryPublicPricingPlanColumns();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Validacao de schema falhou: ${message}`);
@@ -76,6 +77,55 @@ export class SchemaReadinessService implements OnModuleInit {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(
         `Não foi possível garantir colunas public_reservation_*_enabled em companies: ${message}`,
+      );
+    }
+  }
+
+  /** Override de planos 1/2 por categoria na página pública (Data API valida information_schema). */
+  private async applyRoomCategoryPublicPricingPlanColumns(): Promise<void> {
+    if (!this.schemaReady) return;
+    try {
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.room_categories
+        ADD COLUMN IF NOT EXISTS public_pricing_plan_1_inherit BOOLEAN DEFAULT true
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.room_categories
+        ADD COLUMN IF NOT EXISTS public_pricing_plan_1_id UUID REFERENCES public.pricing_plans(id) ON DELETE SET NULL
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.room_categories
+        ADD COLUMN IF NOT EXISTS public_pricing_plan_1_title TEXT
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.room_categories
+        ADD COLUMN IF NOT EXISTS public_pricing_plan_2_inherit BOOLEAN DEFAULT true
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.room_categories
+        ADD COLUMN IF NOT EXISTS public_pricing_plan_2_id UUID REFERENCES public.pricing_plans(id) ON DELETE SET NULL
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.room_categories
+        ADD COLUMN IF NOT EXISTS public_pricing_plan_2_title TEXT
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS idx_room_categories_public_pricing_plan_1_id
+        ON public.room_categories(public_pricing_plan_1_id)
+        WHERE public_pricing_plan_1_id IS NOT NULL
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS idx_room_categories_public_pricing_plan_2_id
+        ON public.room_categories(public_pricing_plan_2_id)
+        WHERE public_pricing_plan_2_id IS NOT NULL
+      `);
+      this.logger.log(
+        "Colunas room_categories.public_pricing_plan_*_inherit/id/title garantidas (exibição pública por categoria).",
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Não foi possível garantir colunas public_pricing_plan_* em room_categories: ${message}`,
       );
     }
   }
