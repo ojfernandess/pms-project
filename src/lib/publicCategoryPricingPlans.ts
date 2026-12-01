@@ -86,5 +86,39 @@ export function resolvePlanIdForCategorySelection(
   const plans = resolveCategoryPublicPlans(category, hotel);
   if (selectedPlan === "plan1") return plans.plan1Id;
   if (selectedPlan === "plan2") return plans.plan2Id;
-  return plans.plan1Id || plans.plan2Id || hotel?.public_pricing_plan_id || null;
+  // Não usar public_pricing_plan_id (uso interno/PMS); só slots configurados para exibição pública.
+  return plans.plan1Id || plans.plan2Id || null;
+}
+
+/** IDs de planos efetivamente exibidos na página pública / motor (ordem: plano 1, plano 2). */
+export function listConfiguredPublicPlanIds(
+  category: RoomCategoryPublicPlanFields | null | undefined,
+  hotel: HotelPublicPlanDefaults | null | undefined,
+): string[] {
+  const plans = resolveCategoryPublicPlans(category, hotel);
+  const ids: string[] = [];
+  if (plans.plan1Id) ids.push(plans.plan1Id);
+  if (plans.plan2Id && plans.plan2Id !== plans.plan1Id) ids.push(plans.plan2Id);
+  return ids;
+}
+
+export type PublicPlanDisplaySlot = {
+  slot: "plan1" | "plan2";
+  planId: string;
+  title: string | null;
+};
+
+export function listPublicPlanDisplaySlots(
+  category: RoomCategoryPublicPlanFields | null | undefined,
+  hotel: HotelPublicPlanDefaults | null | undefined,
+): PublicPlanDisplaySlot[] {
+  const plans = resolveCategoryPublicPlans(category, hotel);
+  const out: PublicPlanDisplaySlot[] = [];
+  if (plans.plan1Id) {
+    out.push({ slot: "plan1", planId: plans.plan1Id, title: plans.plan1Title });
+  }
+  if (plans.plan2Id && plans.plan2Id !== plans.plan1Id) {
+    out.push({ slot: "plan2", planId: plans.plan2Id, title: plans.plan2Title });
+  }
+  return out;
 }

@@ -7,6 +7,11 @@ import { useMotorMeta } from "@/hooks/useMotorMeta";
 import { useMotorAdvanced } from "@/hooks/useMotorAdvanced";
 import { isFeatureEnabledForEstablishment } from "@/lib/featureAccess";
 import { batchCalculateRatePrice } from "@/utils/ratePriceBatch";
+import {
+  listConfiguredPublicPlanIds,
+  listPublicPlanDisplaySlots,
+  resolveCategoryPublicPlans,
+} from "@/lib/publicCategoryPricingPlans";
 
 // Declaração de tipos para Chatwoot SDK
 declare global {
@@ -1661,39 +1666,39 @@ const BookingEnginePage = () => {
     loadAllCategories();
   }, [engineEnabled, companyEstablishments, filteredEstablishments, selectedEstablishmentId, selectedCity]);
 
-  // Buscar planos tarifários e políticas de cancelamento
+  // Planos exibidos = apenas slots configurados (hotel_settings + override em room_categories).
+  // Não usa available_in_booking_engine nem vínculo automático por categoria (evita exibir ex. plano balcão).
   useEffect(() => {
     const loadPricingPlansAndPolicies = async () => {
       if (!roomCategories.length) return;
 
-      const plansByCategory: Record<string, any[]> = {};
+      const slotsByCategory: Record<string, ReturnType<typeof listPublicPlanDisplaySlots>> = {};
       const allPlanIds = new Set<string>();
 
-      // Buscar planos para cada categoria
       for (const cat of roomCategories) {
-        const establishmentId = cat.establishment_id;
-        
+        const settings = allHotelSettings[cat.establishment_id];
+        const slots = listPublicPlanDisplaySlots(cat, settings);
+        slotsByCategory[cat.id as string] = slots;
+        slots.forEach((s) => allPlanIds.add(s.planId));
+      }
+
+      const plansById: Record<string, any> = {};
+      if (allPlanIds.size > 0) {
         try {
-          // Buscar planos do novo sistema
-          const { data: availablePlans } = await supabase
+          const { data: plansData, error } = await supabase
             .from("pricing_plans")
             .select(`
               *,
-              cancellation_policies:cancellation_policy_id(*),
-              pricing_plan_categories!inner(category_id)
+              cancellation_policies:cancellation_policy_id(*)
             `)
-            .eq("establishment_id", establishmentId)
-            .eq("is_active", true)
-            .eq("available_in_booking_engine", true)
-            .eq("pricing_plan_categories.category_id", cat.id)
-            .order("sort_order", { ascending: true })
-            .order("name", { ascending: true })
-            .limit(2);
+            .in("id", Array.from(allPlanIds))
+            .eq("is_active", true);
 
-          if (availablePlans && availablePlans.length > 0) {
-            plansByCategory[cat.id as string] = availablePlans;
-            availablePlans.forEach((plan: any) => {
-              allPlanIds.add(plan.id);
+          if (error) {
+            console.error("Erro ao buscar planos da configuração pública:", error);
+          } else if (plansData) {
+            plansData.forEach((plan: any) => {
+              plansById[plan.id] = plan;
               if (plan.cancellation_policies) {
                 setCancellationPoliciesMap((prev) => ({
                   ...prev,
@@ -1701,40 +1706,27 @@ const BookingEnginePage = () => {
                 }));
               }
             });
-          } else {
-            // Fallback para sistema antigo
-            const settings = allHotelSettings[establishmentId];
-            const legacyPlan1Id = settings?.public_pricing_plan_1_id;
-            if (legacyPlan1Id) {
-              allPlanIds.add(legacyPlan1Id);
-            }
           }
         } catch (error) {
-          console.error(`Erro ao buscar planos para categoria ${cat.id}:`, error);
+          console.error("Erro ao buscar planos da configuração pública:", error);
         }
       }
 
-      // Buscar políticas de cancelamento dos planos legados
-      if (allPlanIds.size > 0) {
-        try {
-          const { data: plansData } = await supabase
-            .from("pricing_plans")
-            .select("id, cancellation_policies:cancellation_policy_id(*)")
-            .in("id", Array.from(allPlanIds));
-
-          if (plansData) {
-            plansData.forEach((plan: any) => {
-              if (plan.cancellation_policies) {
-                setCancellationPoliciesMap((prev) => ({
-                  ...prev,
-                  [plan.id]: plan.cancellation_policies,
-                }));
-              }
-            });
-          }
-        } catch (error) {
-          console.error("Erro ao buscar políticas de cancelamento:", error);
-        }
+      const plansByCategory: Record<string, any[]> = {};
+      for (const cat of roomCategories) {
+        const catId = cat.id as string;
+        const slots = slotsByCategory[catId] || [];
+        plansByCategory[catId] = slots
+          .map((slot) => {
+            const plan = plansById[slot.planId];
+            if (!plan) return null;
+            return {
+              ...plan,
+              publicSlot: slot.slot,
+              publicDisplayTitle: slot.title,
+            };
+          })
+          .filter(Boolean) as any[];
       }
 
       setPricingPlansByCategory(plansByCategory);
@@ -1846,27 +1838,23 @@ const BookingEnginePage = () => {
       const availablePlans = pricingPlansByCategory[cat.id as string] || [];
       
       if (availablePlans.length > 0) {
-        // Usar planos do novo sistema (preço por plano = mesma lógica do mapa de tarifas e grid ARI)
         availablePlans.forEach((plan: any) => {
-          const planLabel = plan.label || plan.booking_engine_label || plan.name;
+          const planLabel =
+            plan.publicDisplayTitle || plan.booking_engine_label || plan.label || plan.name;
           const cancellationPolicy = plan.cancellation_policies || cancellationPoliciesMap[plan.id] || null;
           
-          // Priorizar categoryPricesByPlan (calculado para cada plano), senão plan1/plan2
           let planPrice: number | null = null;
           let hasDynamicPrice = false;
           if (pricesByPlan && plan.id && pricesByPlan[plan.id] != null && pricesByPlan[plan.id]! > 0) {
             planPrice = pricesByPlan[plan.id];
             hasDynamicPrice = true;
           }
-          if (!hasDynamicPrice && (plan.id === legacyPlan1Id || plan.id === publicPricingPlan1Id)) {
+          if (!hasDynamicPrice && (plan.publicSlot === "plan1" || plan.id === legacyPlan1Id)) {
             planPrice = dynamicPricePlan1;
             hasDynamicPrice = dynamicPricePlan1 !== null && dynamicPricePlan1 !== undefined;
-          } else if (!hasDynamicPrice && (plan.id === legacyPlan2Id || plan.id === publicPricingPlan2Id)) {
+          } else if (!hasDynamicPrice && (plan.publicSlot === "plan2" || plan.id === legacyPlan2Id)) {
             planPrice = dynamicPricePlan2;
             hasDynamicPrice = dynamicPricePlan2 !== null && dynamicPricePlan2 !== undefined;
-          } else if (!hasDynamicPrice) {
-            planPrice = dynamicPricePlan1;
-            hasDynamicPrice = dynamicPricePlan1 !== null && dynamicPricePlan1 !== undefined;
           }
           
           plans.push({
@@ -1889,57 +1877,68 @@ const BookingEnginePage = () => {
           });
         });
       } else {
-        // Fallback para sistema antigo - usar planos configurados
-        if (legacyPlan1Id) {
-          const hasDynamicPricePlan1 = dynamicPricePlan1 !== null && dynamicPricePlan1 !== undefined;
-          const cancellationPolicy = cancellationPoliciesMap[legacyPlan1Id] || null;
-          plans.push({
-            id: `${cat.id}-plan1`,
-            name: legacyPlan1Title || "Plano Tarifário 1",
-            description: hasDynamicPricePlan1
-              ? "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
-              : "Selecione datas e hóspedes para ver o valor desta categoria.",
-            benefits: hasDynamicPricePlan1
-              ? ["Melhor tarifa disponível para o seu período", "Atualização em tempo real"]
-              : ["Cálculo em tempo real na próxima etapa", "Tarifa sujeita a variação"],
-            tag: hasDynamicPricePlan1 ? "A partir de" : undefined,
-            pricePerNight: hasDynamicPricePlan1 && dynamicPricePlan1 !== null && nights > 0 ? (dynamicPricePlan1 / nights) : (hasDynamicPricePlan1 && dynamicPricePlan1 !== null ? dynamicPricePlan1 : 0),
-            planId: legacyPlan1Id,
-            cancellationPolicy: cancellationPolicy,
-          });
-        }
-        
-        if (legacyPlan2Id) {
-          const hasDynamicPricePlan2 = dynamicPricePlan2 !== null && dynamicPricePlan2 !== undefined;
-          const cancellationPolicy = cancellationPoliciesMap[legacyPlan2Id] || null;
-          plans.push({
-            id: `${cat.id}-plan2`,
-            name: legacyPlan2Title || "Plano Tarifário 2",
-            description: hasDynamicPricePlan2
-              ? "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
-              : "Selecione datas e hóspedes para ver o valor desta categoria.",
-            benefits: hasDynamicPricePlan2
-              ? ["Melhor tarifa disponível para o seu período", "Atualização em tempo real"]
-              : ["Cálculo em tempo real na próxima etapa", "Tarifa sujeita a variação"],
-            tag: hasDynamicPricePlan2 ? "A partir de" : undefined,
-            pricePerNight: hasDynamicPricePlan2 && dynamicPricePlan2 !== null && nights > 0 ? (dynamicPricePlan2 / nights) : (hasDynamicPricePlan2 && dynamicPricePlan2 !== null ? dynamicPricePlan2 : 0),
-            planId: legacyPlan2Id,
-            cancellationPolicy: cancellationPolicy,
-          });
-        }
-        
-        // Se não houver planos configurados, adicionar plano padrão
-        if (plans.length === 0) {
-          plans.push({
-            id: `${cat.id}-default`,
-            name: "Tarifa Padrão",
-            description: "Selecione datas e hóspedes para ver valores personalizados desta categoria.",
-            benefits: ["Cálculo em tempo real na página de reserva"],
-            tag: undefined,
-            pricePerNight: 0,
-            planId: null,
-            cancellationPolicy: null,
-          });
+        const resolvedSlots = listPublicPlanDisplaySlots(cat, settings);
+        if (resolvedSlots.length === 0) {
+          if (legacyPlan1Id) {
+            const hasDynamicPricePlan1 = dynamicPricePlan1 !== null && dynamicPricePlan1 !== undefined;
+            const cancellationPolicy = cancellationPoliciesMap[legacyPlan1Id] || null;
+            plans.push({
+              id: `${cat.id}-plan1`,
+              name: legacyPlan1Title || "Plano Tarifário 1",
+              description: hasDynamicPricePlan1
+                ? "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
+                : "Selecione datas e hóspedes para ver o valor desta categoria.",
+              benefits: hasDynamicPricePlan1
+                ? ["Melhor tarifa disponível para o seu período", "Atualização em tempo real"]
+                : ["Cálculo em tempo real na próxima etapa", "Tarifa sujeita a variação"],
+              tag: hasDynamicPricePlan1 ? "A partir de" : undefined,
+              pricePerNight:
+                hasDynamicPricePlan1 && dynamicPricePlan1 !== null && nights > 0
+                  ? dynamicPricePlan1 / nights
+                  : hasDynamicPricePlan1 && dynamicPricePlan1 !== null
+                    ? dynamicPricePlan1
+                    : 0,
+              planId: legacyPlan1Id,
+              cancellationPolicy,
+            });
+          }
+
+          if (legacyPlan2Id && legacyPlan2Id !== legacyPlan1Id) {
+            const hasDynamicPricePlan2 = dynamicPricePlan2 !== null && dynamicPricePlan2 !== undefined;
+            const cancellationPolicy = cancellationPoliciesMap[legacyPlan2Id] || null;
+            plans.push({
+              id: `${cat.id}-plan2`,
+              name: legacyPlan2Title || "Plano Tarifário 2",
+              description: hasDynamicPricePlan2
+                ? "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
+                : "Selecione datas e hóspedes para ver o valor desta categoria.",
+              benefits: hasDynamicPricePlan2
+                ? ["Melhor tarifa disponível para o seu período", "Atualização em tempo real"]
+                : ["Cálculo em tempo real na próxima etapa", "Tarifa sujeita a variação"],
+              tag: hasDynamicPricePlan2 ? "A partir de" : undefined,
+              pricePerNight:
+                hasDynamicPricePlan2 && dynamicPricePlan2 !== null && nights > 0
+                  ? dynamicPricePlan2 / nights
+                  : hasDynamicPricePlan2 && dynamicPricePlan2 !== null
+                    ? dynamicPricePlan2
+                    : 0,
+              planId: legacyPlan2Id,
+              cancellationPolicy,
+            });
+          }
+
+          if (plans.length === 0) {
+            plans.push({
+              id: `${cat.id}-default`,
+              name: "Tarifa Padrão",
+              description: "Selecione datas e hóspedes para ver valores personalizados desta categoria.",
+              benefits: ["Cálculo em tempo real na página de reserva"],
+              tag: undefined,
+              pricePerNight: 0,
+              planId: null,
+              cancellationPolicy: null,
+            });
+          }
         }
       }
 
@@ -2086,8 +2085,7 @@ const BookingEnginePage = () => {
           }
         }
 
-        // Preparar requisições (mesma lógica do mapa de tarifas e grid ARI: calculate_rate_price)
-        // Usa planos de pricingPlansByCategory quando disponível, senão plan1/plan2 de hotel_settings
+        // Preparar requisições: somente planos dos slots públicos (configuração da página pública)
         const priceRequests: Array<{
           establishmentId: string;
           categoryId: string;
@@ -2109,26 +2107,7 @@ const BookingEnginePage = () => {
           }
 
           const settings = hotelSettingsMap[establishmentId];
-          const plan1Id = settings?.public_pricing_plan_1_id || null;
-          const plan2Id = settings?.public_pricing_plan_2_id || null;
-
-          // Planos a calcular: priorizar pricingPlansByCategory (sistema novo), senão plan1/plan2
-          const categoryPlans = pricingPlansByCategory[cat.id as string];
-          const plansToCalc: string[] = [];
-          if (categoryPlans && categoryPlans.length > 0) {
-            const seen = new Set<string>();
-            for (const p of categoryPlans) {
-              const pid = p.id;
-              if (pid && !seen.has(pid)) {
-                seen.add(pid);
-                plansToCalc.push(pid);
-              }
-            }
-          }
-          if (plansToCalc.length === 0 && (plan1Id || plan2Id)) {
-            if (plan1Id) plansToCalc.push(plan1Id);
-            if (plan2Id && plan2Id !== plan1Id) plansToCalc.push(plan2Id);
-          }
+          const plansToCalc = listConfiguredPublicPlanIds(cat, settings);
 
           // Liga x1/x2/x3/x4: adultos/crianças por quarto (mesmo que mapa de tarifas e grid ARI)
           const requiredRooms = Math.ceil(adultsNum / (cat.capacity_adults || 1)) || 1;
@@ -2197,8 +2176,9 @@ const BookingEnginePage = () => {
           const category = roomCategories.find((c: any) => c.id === catId);
           const requiredRooms = category ? calculateRequiredRooms(adultsNum, category) : 1;
           const estSettings = settings[cat.establishment_id];
-          const plan1Id = estSettings?.public_pricing_plan_1_id || null;
-          const plan2Id = estSettings?.public_pricing_plan_2_id || null;
+          const resolvedPublic = resolveCategoryPublicPlans(cat, estSettings);
+          const plan1Id = resolvedPublic.plan1Id;
+          const plan2Id = resolvedPublic.plan2Id;
 
           pricesByPlan[catId] = {};
           const totals = categoryPlanTotals[catId] || {};
@@ -2232,7 +2212,7 @@ const BookingEnginePage = () => {
     return () => {
       abortController.abort();
     };
-  }, [roomCategories, checkin, checkout, adults, children, pricingPlansByCategory]);
+  }, [roomCategories, checkin, checkout, adults, children, allHotelSettings]);
 
   // Função para calcular quartos necessários baseado na capacidade (mesma lógica da página de reserva pública)
   const calculateRequiredRooms = (adults: number, category: any): number => {

@@ -928,19 +928,22 @@ const PublicReservation = () => {
                   requiredRooms = calculateRequiredRooms(adults, category);
                 }
 
-                // Calcular preço usando plano padrão (para compatibilidade)
-                const defaultPrice = await calculateCategoryPriceForPlan(
-                  category,
-                  publicPricingPlanId,
-                  adults,
-                  children,
-                  formData.checkinDate,
-                  formData.checkoutDate,
-                  requiredRooms
-                );
-                prices[category.id] = defaultPrice;
-
                 const catPlans = resolveCategoryPublicPlans(category, hotelSettings);
+                const defaultPlanId = catPlans.plan1Id || catPlans.plan2Id;
+                if (defaultPlanId) {
+                  prices[category.id] = await calculateCategoryPriceForPlan(
+                    category,
+                    defaultPlanId,
+                    adults,
+                    children,
+                    formData.checkinDate,
+                    formData.checkoutDate,
+                    requiredRooms,
+                  );
+                } else {
+                  prices[category.id] =
+                    Number(category.base_price || 0) * Math.max(1, requiredRooms);
+                }
                 // Calcular preço para plano 1 se configurado
                 if (catPlans.plan1Id) {
                   const plan1Price = await calculateCategoryPriceForPlan(
@@ -980,19 +983,21 @@ const PublicReservation = () => {
                 requiredRooms = calculateRequiredRooms(adults, category);
               }
 
-              // Calcular preço usando plano padrão
-              const defaultPrice = await calculateCategoryPriceForPlan(
-                category,
-                publicPricingPlanId,
-                adults,
-                children,
-                null,
-                null,
-                requiredRooms
-              );
-              prices[category.id] = defaultPrice;
-
               const catPlans = resolveCategoryPublicPlans(category, hotelSettings);
+              const defaultPlanId = catPlans.plan1Id || catPlans.plan2Id;
+              if (defaultPlanId) {
+                prices[category.id] = await calculateCategoryPriceForPlan(
+                  category,
+                  defaultPlanId,
+                  adults,
+                  children,
+                  null,
+                  null,
+                  requiredRooms,
+                );
+              } else {
+                prices[category.id] = Number(category.base_price || 0) * Math.max(1, requiredRooms);
+              }
               // Calcular preço para plano 1 se configurado
               if (catPlans.plan1Id) {
                 const plan1Price = await calculateCategoryPriceForPlan(
