@@ -12,6 +12,7 @@ import {
   listPublicPlanDisplaySlots,
   resolveCategoryPublicPlans,
 } from "@/lib/publicCategoryPricingPlans";
+import { buildStayQuoteFromNightlyRates } from "@/lib/publicStayQuote";
 
 // Declaração de tipos para Chatwoot SDK
 declare global {
@@ -777,6 +778,10 @@ const BookingEnginePage = () => {
   const [categoryPricesPlan2, setCategoryPricesPlan2] = useState<Record<string, number | null>>({});
   // Preços por (categoria, plano) - alinhado ao mapa de tarifas e grid ARI
   const [categoryPricesByPlan, setCategoryPricesByPlan] = useState<Record<string, Record<string, number | null>>>({});
+  /** Preço por noite retornado pelo RPC (por quarto), na ordem do check-in → check-out. */
+  const [categoryPlanNightBreakdown, setCategoryPlanNightBreakdown] = useState<
+    Record<string, Record<string, number[]>>
+  >({});
   const [calculatingPrices, setCalculatingPrices] = useState(false);
   const [publicPricingPlan1Id, setPublicPricingPlan1Id] = useState<string | null>(null);
   const [publicPricingPlan1Title, setPublicPricingPlan1Title] = useState<string | null>(null);
@@ -1784,15 +1789,56 @@ const BookingEnginePage = () => {
 
   // Calcular número de noites antes de usar no useMemo de rooms
   const nights = useMemo(() => {
-    if (!checkin || !checkout) return 0;
-    const ci = new Date(checkin);
-    const co = new Date(checkout);
+    if (!checkin || !checkout || checkin >= checkout) return 0;
+    const [cy, cm, cd] = checkin.split("-").map(Number);
+    const [oy, om, od] = checkout.split("-").map(Number);
+    const ci = new Date(cy, cm - 1, cd);
+    const co = new Date(oy, om - 1, od);
     const diff = co.getTime() - ci.getTime();
     return diff > 0 ? Math.ceil(diff / (1000 * 60 * 60 * 24)) : 0;
   }, [checkin, checkout]);
 
+  const calculateRequiredRooms = (adultsCount: number, category: any): number => {
+    if (!category || !category.capacity_adults || category.capacity_adults <= 0) {
+      return 1;
+    }
+    return Math.ceil(adultsCount / category.capacity_adults);
+  };
+
   const rooms = useMemo(() => {
     if (!roomCategories || roomCategories.length === 0) return [];
+
+    const adultsNum = parseInt(adults, 10) || 1;
+
+    const priceFieldsForPlan = (
+      catRow: any,
+      planUuid: string | null,
+      stayTotalFallback: number | null,
+      hasDynamicPrice: boolean,
+    ) => {
+      if (!hasDynamicPrice || stayTotalFallback == null || stayTotalFallback <= 0) {
+        return {
+          stayTotal: 0,
+          pricePerNight: 0,
+          priceFromPerNight: 0,
+          hasVariableNightlyRates: false,
+          quoteTag: undefined as string | undefined,
+        };
+      }
+      const roomCount = calculateRequiredRooms(adultsNum, catRow);
+      const nightly = planUuid ? categoryPlanNightBreakdown[catRow.id as string]?.[planUuid] : undefined;
+      const quote = nightly?.length ? buildStayQuoteFromNightlyRates(nightly, roomCount) : null;
+      const stayTotal = quote?.stayTotal ?? stayTotalFallback;
+      const averagePerNight = nights > 0 ? stayTotal / nights : stayTotal;
+      const hasVariable = quote?.hasVariableNightlyRates ?? false;
+      return {
+        stayTotal,
+        pricePerNight: nights > 0 ? averagePerNight : stayTotal,
+        priceFromPerNight: (quote?.minNightlyRatePerRoom ?? averagePerNight / Math.max(roomCount, 1)) * roomCount,
+        hasVariableNightlyRates: hasVariable,
+        quoteTag: nights > 0 ? "Total da estadia" : hasVariable ? "A partir de" : "A partir de",
+      };
+    };
 
     return roomCategories.map((cat) => {
       const image =
@@ -1857,17 +1903,23 @@ const BookingEnginePage = () => {
             hasDynamicPrice = dynamicPricePlan2 !== null && dynamicPricePlan2 !== undefined;
           }
           
+          const priceFields = priceFieldsForPlan(cat, plan.id, planPrice, hasDynamicPrice);
           plans.push({
             id: `${cat.id}-plan-${plan.id}`,
             name: planLabel,
             description: hasDynamicPrice
-              ? "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
+              ? nights > 0 && priceFields.hasVariableNightlyRates
+                ? "Total somando cada diária do período selecionado (valores do tarifário por data)."
+                : "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
               : "Selecione datas e hóspedes para ver o valor desta categoria.",
             benefits: hasDynamicPrice
-              ? ["Melhor tarifa disponível para o seu período", "Atualização em tempo real"]
+              ? ["Soma das diárias do período", "Atualização em tempo real"]
               : ["Cálculo em tempo real na próxima etapa", "Tarifa sujeita a variação"],
-            tag: hasDynamicPrice ? "A partir de" : undefined,
-            pricePerNight: hasDynamicPrice && planPrice !== null && nights > 0 ? (planPrice / nights) : (hasDynamicPrice && planPrice !== null ? planPrice : 0),
+            tag: priceFields.quoteTag,
+            stayTotal: priceFields.stayTotal,
+            priceFromPerNight: priceFields.priceFromPerNight,
+            hasVariableNightlyRates: priceFields.hasVariableNightlyRates,
+            pricePerNight: priceFields.pricePerNight,
             planId: plan.id,
             cancellationPolicy: cancellationPolicy,
             requiresCard: plan.requires_card || false,
@@ -1882,22 +1934,23 @@ const BookingEnginePage = () => {
           if (legacyPlan1Id) {
             const hasDynamicPricePlan1 = dynamicPricePlan1 !== null && dynamicPricePlan1 !== undefined;
             const cancellationPolicy = cancellationPoliciesMap[legacyPlan1Id] || null;
+            const pf1 = priceFieldsForPlan(cat, legacyPlan1Id, dynamicPricePlan1, hasDynamicPricePlan1);
             plans.push({
               id: `${cat.id}-plan1`,
               name: legacyPlan1Title || "Plano Tarifário 1",
               description: hasDynamicPricePlan1
-                ? "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
+                ? nights > 0 && pf1.hasVariableNightlyRates
+                  ? "Total somando cada diária do período selecionado."
+                  : "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
                 : "Selecione datas e hóspedes para ver o valor desta categoria.",
               benefits: hasDynamicPricePlan1
-                ? ["Melhor tarifa disponível para o seu período", "Atualização em tempo real"]
+                ? ["Soma das diárias do período", "Atualização em tempo real"]
                 : ["Cálculo em tempo real na próxima etapa", "Tarifa sujeita a variação"],
-              tag: hasDynamicPricePlan1 ? "A partir de" : undefined,
-              pricePerNight:
-                hasDynamicPricePlan1 && dynamicPricePlan1 !== null && nights > 0
-                  ? dynamicPricePlan1 / nights
-                  : hasDynamicPricePlan1 && dynamicPricePlan1 !== null
-                    ? dynamicPricePlan1
-                    : 0,
+              tag: pf1.quoteTag,
+              stayTotal: pf1.stayTotal,
+              priceFromPerNight: pf1.priceFromPerNight,
+              hasVariableNightlyRates: pf1.hasVariableNightlyRates,
+              pricePerNight: pf1.pricePerNight,
               planId: legacyPlan1Id,
               cancellationPolicy,
             });
@@ -1906,22 +1959,23 @@ const BookingEnginePage = () => {
           if (legacyPlan2Id && legacyPlan2Id !== legacyPlan1Id) {
             const hasDynamicPricePlan2 = dynamicPricePlan2 !== null && dynamicPricePlan2 !== undefined;
             const cancellationPolicy = cancellationPoliciesMap[legacyPlan2Id] || null;
+            const pf2 = priceFieldsForPlan(cat, legacyPlan2Id, dynamicPricePlan2, hasDynamicPricePlan2);
             plans.push({
               id: `${cat.id}-plan2`,
               name: legacyPlan2Title || "Plano Tarifário 2",
               description: hasDynamicPricePlan2
-                ? "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
+                ? nights > 0 && pf2.hasVariableNightlyRates
+                  ? "Total somando cada diária do período selecionado."
+                  : "Tarifa calculada em tempo real para as datas e hóspedes selecionados."
                 : "Selecione datas e hóspedes para ver o valor desta categoria.",
               benefits: hasDynamicPricePlan2
-                ? ["Melhor tarifa disponível para o seu período", "Atualização em tempo real"]
+                ? ["Soma das diárias do período", "Atualização em tempo real"]
                 : ["Cálculo em tempo real na próxima etapa", "Tarifa sujeita a variação"],
-              tag: hasDynamicPricePlan2 ? "A partir de" : undefined,
-              pricePerNight:
-                hasDynamicPricePlan2 && dynamicPricePlan2 !== null && nights > 0
-                  ? dynamicPricePlan2 / nights
-                  : hasDynamicPricePlan2 && dynamicPricePlan2 !== null
-                    ? dynamicPricePlan2
-                    : 0,
+              tag: pf2.quoteTag,
+              stayTotal: pf2.stayTotal,
+              priceFromPerNight: pf2.priceFromPerNight,
+              hasVariableNightlyRates: pf2.hasVariableNightlyRates,
+              pricePerNight: pf2.pricePerNight,
               planId: legacyPlan2Id,
               cancellationPolicy,
             });
@@ -1955,7 +2009,20 @@ const BookingEnginePage = () => {
         plans,
       };
     });
-  }, [roomCategories, categoryPricesPlan1, categoryPricesPlan2, categoryPricesByPlan, allHotelSettings, cancellationPoliciesMap, pricingPlansByCategory, publicPricingPlan1Id, publicPricingPlan2Id, nights]);
+  }, [
+    roomCategories,
+    categoryPricesPlan1,
+    categoryPricesPlan2,
+    categoryPricesByPlan,
+    categoryPlanNightBreakdown,
+    allHotelSettings,
+    cancellationPoliciesMap,
+    pricingPlansByCategory,
+    publicPricingPlan1Id,
+    publicPricingPlan2Id,
+    nights,
+    adults,
+  ]);
 
   const selectedRoom = useMemo(
     () => rooms.find((r) => r.id === selectedRoomId) || null,
@@ -1992,6 +2059,8 @@ const BookingEnginePage = () => {
 
   const totalAmount = useMemo(() => {
     if (!selectedPlan || nights <= 0) return null;
+    const stay = (selectedPlan as { stayTotal?: number }).stayTotal;
+    if (typeof stay === "number" && stay > 0) return stay;
     return selectedPlan.pricePerNight * nights;
   }, [selectedPlan, nights]);
 
@@ -2139,6 +2208,7 @@ const BookingEnginePage = () => {
           setCategoryPricesPlan1(pricesPlan1);
           setCategoryPricesPlan2(pricesPlan2);
           setCategoryPricesByPlan({});
+          setCategoryPlanNightBreakdown({});
           setCategoryPrices(pricesPlan1);
           setCalculatingPrices(false);
           return;
@@ -2158,8 +2228,9 @@ const BookingEnginePage = () => {
           return;
         }
 
-        // Agrupar por (categoria, plano): soma noites, depois * requiredRooms
+        // Agrupar por (categoria, plano): soma diárias (por quarto), depois * requiredRooms no total
         const categoryPlanTotals: Record<string, Record<string, number>> = {};
+        const nightBreakdown: Record<string, Record<string, number[]>> = {};
         priceRequests.forEach((req, index) => {
           const result = results[index];
           const [catId, planId] = req.categoryKey.split("::");
@@ -2167,6 +2238,9 @@ const BookingEnginePage = () => {
           if (!categoryPlanTotals[catId]) categoryPlanTotals[catId] = {};
           if (!categoryPlanTotals[catId][planId]) categoryPlanTotals[catId][planId] = 0;
           categoryPlanTotals[catId][planId] += result.price;
+          if (!nightBreakdown[catId]) nightBreakdown[catId] = {};
+          if (!nightBreakdown[catId][planId]) nightBreakdown[catId][planId] = [];
+          nightBreakdown[catId][planId].push(result.price);
         });
 
         const pricesByPlan: Record<string, Record<string, number | null>> = {};
@@ -2193,6 +2267,7 @@ const BookingEnginePage = () => {
         }
 
         setCategoryPricesByPlan(pricesByPlan);
+        setCategoryPlanNightBreakdown(nightBreakdown);
         setCategoryPricesPlan1(pricesPlan1);
         setCategoryPricesPlan2(pricesPlan2);
         setCategoryPrices(pricesPlan1);
@@ -2213,14 +2288,6 @@ const BookingEnginePage = () => {
       abortController.abort();
     };
   }, [roomCategories, checkin, checkout, adults, children, allHotelSettings]);
-
-  // Função para calcular quartos necessários baseado na capacidade (mesma lógica da página de reserva pública)
-  const calculateRequiredRooms = (adults: number, category: any): number => {
-    if (!category || !category.capacity_adults || category.capacity_adults <= 0) {
-      return 1; // Se não há capacidade definida, assumir 1 quarto
-    }
-    return Math.ceil(adults / category.capacity_adults);
-  };
 
   const handleSubmit = (categoryId?: string, planIdForNav?: string) => {
     // Usar categoryId passado como parâmetro ou selectedRoomId
@@ -3086,13 +3153,21 @@ const BookingEnginePage = () => {
                   {(plan || room.plans[0]) && (
                     <div className="absolute bottom-4 right-4 z-10">
                       <div className={`${theme.cardBg} ${theme.cardBorder} border rounded-lg px-4 py-2 shadow-lg`}>
-                        {((plan || room.plans[0]).pricePerNight > 0) ? (
+                        {(((plan || room.plans[0]) as any).stayTotal > 0 && nights > 0) ||
+                        ((plan || room.plans[0]).pricePerNight > 0) ? (
                           <>
                         <div className={`text-xs ${theme.textMuted} mb-0.5`}>{plan ? (plan as any).name : "A partir de"}</div>
                         <div className={`${theme.priceColor} text-xl font-bold`}>
-                          R$ {(plan || room.plans[0]).pricePerNight.toFixed(2)}
+                          R${" "}
+                          {nights > 0 && (plan || room.plans[0])?.stayTotal > 0
+                            ? (plan || room.plans[0]).stayTotal.toFixed(2)
+                            : (plan || room.plans[0]).pricePerNight.toFixed(2)}
                         </div>
-                        <div className={`text-xs ${theme.priceLabel}`}>por noite</div>
+                        <div className={`text-xs ${theme.priceLabel}`}>
+                          {nights > 0 && (plan || room.plans[0])?.stayTotal > 0
+                            ? `${nights} noite${nights > 1 ? "s" : ""} · total`
+                            : "por noite"}
+                        </div>
                           </>
                         ) : (
                           <div className="space-y-1">
@@ -3208,7 +3283,21 @@ const BookingEnginePage = () => {
                         </div>
                         {/* Preço ou mensagem de seleção - em linha separada do título */}
                         <div className={`${(plan as any).pricePerNight > 0 && nights > 0 ? "" : "pt-0.5"}`}>
-                          {(plan as any).pricePerNight > 0 && nights > 0 ? (
+                          {(plan as any).stayTotal > 0 && nights > 0 ? (
+                            <div>
+                              <div className={`${theme.priceColor} text-lg sm:text-xl font-bold`}>
+                                R$ {(plan as any).stayTotal.toFixed(2)}
+                              </div>
+                              <div className={`text-xs ${theme.priceLabel}`}>
+                                {nights} noite{nights > 1 ? "s" : ""} · total
+                              </div>
+                              {(plan as any).hasVariableNightlyRates && (
+                                <div className={`text-[11px] ${theme.textMuted} mt-0.5`}>
+                                  média R$ {(plan as any).pricePerNight.toFixed(2)}/noite
+                                </div>
+                              )}
+                            </div>
+                          ) : (plan as any).pricePerNight > 0 && nights > 0 ? (
                             <div>
                               <div className={`${theme.priceColor} text-lg sm:text-xl font-bold`}>
                                 R$ {(plan as any).pricePerNight.toFixed(2)}
@@ -3239,9 +3328,9 @@ const BookingEnginePage = () => {
                           ))}
                         </ul>
                       )}
-                      {(plan as any).pricePerNight > 0 && nights > 0 && (
+                      {(plan as any).stayTotal > 0 && nights > 0 && (plan as any).hasVariableNightlyRates && (
                         <div className={`text-xs ${theme.textMuted} mt-2 pt-2 border-t border-slate-200/60 dark:border-slate-600/60`}>
-                          {nights} noite{nights > 1 ? "s" : ""}: R$ {((plan as any).pricePerNight * nights).toFixed(2)}
+                          Soma das diárias do tarifário para este período ({nights} noite{nights > 1 ? "s" : ""}).
                         </div>
                       )}
                     </div>
@@ -3380,14 +3469,18 @@ const BookingEnginePage = () => {
                                     </div>
                                     <div className={`text-left sm:text-right flex-shrink-0 ${plan.pricePerNight > 0 && nights > 0 ? 'sm:min-w-[160px] lg:min-w-[180px]' : 'sm:min-w-[180px] lg:min-w-[200px]'}`}>
                                       <div className={`${theme.priceColor} text-xl sm:text-2xl font-bold mb-1`}>
-                                        {plan.pricePerNight > 0 && nights > 0 ? (
+                                        {(plan as any).stayTotal > 0 && nights > 0 ? (
+                                          <>R$ {(plan as any).stayTotal.toFixed(2)}</>
+                                        ) : plan.pricePerNight > 0 && nights > 0 ? (
                                           <>R$ {plan.pricePerNight.toFixed(2)}</>
                                         ) : (
                                           <span className="text-xs sm:text-sm text-slate-400">Selecione datas</span>
                                         )}
                                       </div>
                                       <div className={`text-[10px] sm:text-xs ${theme.priceLabel} ${plan.pricePerNight > 0 && nights > 0 ? 'whitespace-nowrap' : 'flex items-center gap-1 justify-end sm:justify-end'}`}>
-                                        {plan.pricePerNight > 0 && nights > 0 ? (
+                                        {(plan as any).stayTotal > 0 && nights > 0 ? (
+                                          `${nights} noite${nights > 1 ? "s" : ""} · total`
+                                        ) : plan.pricePerNight > 0 && nights > 0 ? (
                                           "por noite"
                                         ) : (
                                           <>
@@ -3406,9 +3499,9 @@ const BookingEnginePage = () => {
                                           </>
                                         )}
                                       </div>
-                                      {plan.pricePerNight > 0 && nights > 0 && (
+                                      {(plan as any).hasVariableNightlyRates && (plan as any).stayTotal > 0 && nights > 0 && (
                                         <div className={`text-xs sm:text-sm ${theme.textMuted} mt-1 sm:mt-2 whitespace-nowrap`}>
-                                          {nights} noite{nights > 1 ? "s" : ""}: R$ {(plan.pricePerNight * nights).toFixed(2)}
+                                          média R$ {plan.pricePerNight.toFixed(2)}/noite
                                         </div>
                                       )}
                                     </div>
