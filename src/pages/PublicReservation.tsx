@@ -47,6 +47,11 @@ import {
   getParkingSpotsAvailabilityForPeriod,
   getPublicCategoryAvailabilityForPeriod,
 } from "@/lib/publicReservationAvailability";
+import {
+  categoryHasPublicPlans,
+  resolveCategoryPublicPlans,
+  resolvePlanIdForCategorySelection,
+} from "@/lib/publicCategoryPricingPlans";
 import { isParkingFeeConfigured } from "@/lib/parkingFeeConfig";
 
 // Importar tipos e configurações de tema do booking engine
@@ -935,11 +940,12 @@ const PublicReservation = () => {
                 );
                 prices[category.id] = defaultPrice;
 
+                const catPlans = resolveCategoryPublicPlans(category, hotelSettings);
                 // Calcular preço para plano 1 se configurado
-                if (publicPricingPlan1Id) {
+                if (catPlans.plan1Id) {
                   const plan1Price = await calculateCategoryPriceForPlan(
                     category,
-                    publicPricingPlan1Id,
+                    catPlans.plan1Id,
                     adults,
                     children,
                     formData.checkinDate,
@@ -950,10 +956,10 @@ const PublicReservation = () => {
                 }
 
                 // Calcular preço para plano 2 se configurado
-                if (publicPricingPlan2Id) {
+                if (catPlans.plan2Id) {
                   const plan2Price = await calculateCategoryPriceForPlan(
                     category,
-                    publicPricingPlan2Id,
+                    catPlans.plan2Id,
                     adults,
                     children,
                     formData.checkinDate,
@@ -986,11 +992,12 @@ const PublicReservation = () => {
               );
               prices[category.id] = defaultPrice;
 
+              const catPlans = resolveCategoryPublicPlans(category, hotelSettings);
               // Calcular preço para plano 1 se configurado
-              if (publicPricingPlan1Id) {
+              if (catPlans.plan1Id) {
                 const plan1Price = await calculateCategoryPriceForPlan(
                   category,
-                  publicPricingPlan1Id,
+                  catPlans.plan1Id,
                   adults,
                   children,
                   null,
@@ -1001,10 +1008,10 @@ const PublicReservation = () => {
               }
 
               // Calcular preço para plano 2 se configurado
-              if (publicPricingPlan2Id) {
+              if (catPlans.plan2Id) {
                 const plan2Price = await calculateCategoryPriceForPlan(
                   category,
-                  publicPricingPlan2Id,
+                  catPlans.plan2Id,
                   adults,
                   children,
                   null,
@@ -1046,9 +1053,8 @@ const PublicReservation = () => {
     selectedCategory,
     selectedRoom,
     establishment?.id,
+    hotelSettings,
     publicPricingPlanId,
-    publicPricingPlan1Id,
-    publicPricingPlan2Id,
     formData.checkinDate,
     formData.checkoutDate,
     formData.adults,
@@ -1354,11 +1360,8 @@ const PublicReservation = () => {
         }
         for (const catId of categoryIdsToCheck) {
           const selectedPlan = selectedPlanByCategory[catId];
-          const planId = selectedPlan === "plan1"
-            ? publicPricingPlan1Id
-            : selectedPlan === "plan2"
-              ? publicPricingPlan2Id
-              : publicPricingPlan1Id || publicPricingPlan2Id || publicPricingPlanId;
+          const categoryRow = categories.find((c) => c.id === catId);
+          const planId = resolvePlanIdForCategorySelection(categoryRow, hotelSettings, selectedPlan);
 
           if (!planId) continue;
 
@@ -1389,7 +1392,7 @@ const PublicReservation = () => {
 
     const t = setTimeout(checkRestrictions, 400);
     return () => clearTimeout(t);
-  }, [formData.checkinDate, formData.checkoutDate, establishment?.id, selectedCategory, selectedCategories, selectedPlanByCategory, publicPricingPlan1Id, publicPricingPlan2Id, publicPricingPlanId]);
+  }, [formData.checkinDate, formData.checkoutDate, establishment?.id, selectedCategory, selectedCategories, selectedPlanByCategory, categories, hotelSettings, publicPricingPlanId]);
 
   // Distribuir adultos entre categorias quando categoria selecionada ou adultos mudarem
   useEffect(() => {
@@ -1452,11 +1455,12 @@ const PublicReservation = () => {
                   try {
                     // Usar plano selecionado se houver, senão usar plano padrão
                     const selectedPlan = selectedPlanByCategory[selectedCategory];
-                    const planIdToUse = selectedPlan === "plan1" 
-                      ? publicPricingPlan1Id 
-                      : selectedPlan === "plan2" 
-                        ? publicPricingPlan2Id 
-                        : publicPricingPlanId || null;
+                    const categoryRow = categories.find((c) => c.id === selectedCategory);
+                    const planIdToUse = resolvePlanIdForCategorySelection(
+                      categoryRow,
+                      hotelSettings,
+                      selectedPlan,
+                    );
                     
                     const res = await calculateRatePriceWithResilience(
                       supabase,
@@ -1533,11 +1537,12 @@ const PublicReservation = () => {
                       try {
                         // Usar plano selecionado se houver, senão usar plano padrão
                         const selectedPlan = selectedPlanByCategory[item.categoryId];
-                        const planIdToUse = selectedPlan === "plan1" 
-                          ? publicPricingPlan1Id 
-                          : selectedPlan === "plan2" 
-                            ? publicPricingPlan2Id 
-                            : publicPricingPlanId || null;
+                        const categoryRow = categories.find((c) => c.id === item.categoryId);
+                        const planIdToUse = resolvePlanIdForCategorySelection(
+                          categoryRow,
+                          hotelSettings,
+                          selectedPlan,
+                        );
                         
                         const res = await calculateRatePriceWithResilience(
                           supabase,
@@ -1665,11 +1670,12 @@ const PublicReservation = () => {
                 try {
                   // Usar plano selecionado se houver, senão usar plano padrão
                   const selectedPlan = selectedPlanByCategory[item.categoryId];
-                  const planIdToUse = selectedPlan === "plan1" 
-                    ? publicPricingPlan1Id 
-                    : selectedPlan === "plan2" 
-                      ? publicPricingPlan2Id 
-                      : publicPricingPlanId || null;
+                  const categoryRow = categories.find((c) => c.id === item.categoryId);
+                  const planIdToUse = resolvePlanIdForCategorySelection(
+                    categoryRow,
+                    hotelSettings,
+                    selectedPlan,
+                  );
                   
                   // Calcular adultos por quarto (calculate_rate_price retorna preço por quarto)
                   const categoryCapacity = category?.capacity_adults || 1;
@@ -1739,9 +1745,8 @@ const PublicReservation = () => {
     categoryAvailableRooms,
     categories,
     establishment?.id,
+    hotelSettings,
     publicPricingPlanId,
-    publicPricingPlan1Id,
-    publicPricingPlan2Id,
     selectedPlanByCategory,
     manualRooms, // Adicionar manualRooms às dependências
     manuallyRemovedCategories, // Respeitar categorias removidas manualmente
@@ -1806,14 +1811,15 @@ const PublicReservation = () => {
             : (cat.rooms > 0 ? Math.ceil(cat.adults / cat.rooms) : cat.adults);
           const childrenPerRoom = cat.rooms > 0 ? Math.ceil(children / cat.rooms) : children;
           
-        if (publicPricingPlan1Id) {
+        const catPlans = resolveCategoryPublicPlans(category, hotelSettings);
+        if (catPlans.plan1Id) {
           for (let i = 0; i < nights; i++) {
             const currentDate = addDays(checkin, i);
             const dateStr = formatDateLocal(currentDate);
             priceRequests.push({
               establishmentId: establishment.id,
               categoryId: cat.categoryId,
-              planId: publicPricingPlan1Id,
+              planId: catPlans.plan1Id,
               date: dateStr,
               adults: adultsPerRoom,
               children: childrenPerRoom,
@@ -1825,14 +1831,14 @@ const PublicReservation = () => {
         }
         }
 
-        if (publicPricingPlan2Id) {
+        if (catPlans.plan2Id) {
           for (let i = 0; i < nights; i++) {
             const currentDate = addDays(checkin, i);
             const dateStr = formatDateLocal(currentDate);
             priceRequests.push({
               establishmentId: establishment.id,
               categoryId: cat.categoryId,
-              planId: publicPricingPlan2Id,
+              planId: catPlans.plan2Id,
               date: dateStr,
               adults: adultsPerRoom,
               children: childrenPerRoom,
@@ -1923,7 +1929,7 @@ const PublicReservation = () => {
       clearTimeout(timeoutId);
       abortController.abort();
     };
-  }, [selectedCategories, formData.checkinDate, formData.checkoutDate, formData.children, establishment?.id, categories, publicPricingPlan1Id, publicPricingPlan2Id]);
+  }, [selectedCategories, formData.checkinDate, formData.checkoutDate, formData.children, establishment?.id, categories, hotelSettings]);
 
   // AbortController para cancelar requisições anteriores de distribuição de categorias
   const categoryDistributionAbortRef = useRef<AbortController | null>(null);
@@ -1938,7 +1944,12 @@ const PublicReservation = () => {
     const abortController = new AbortController();
     categoryDistributionAbortRef.current = abortController;
 
-    if (selectedCategory && (publicPricingPlan1Id || publicPricingPlan2Id)) {
+    if (
+      selectedCategory &&
+      selectedCategories.some((cat) =>
+        categoryHasPublicPlans(categories.find((c) => c.id === cat.categoryId), hotelSettings),
+      )
+    ) {
       // Forçar recálculo da distribuição de categorias quando plano mudar
       const calculateCategoryDistribution = async () => {
         if (!selectedCategory || !formData.checkinDate || !formData.checkoutDate || !establishment?.id || categories.length === 0) {
@@ -1970,11 +1981,7 @@ const PublicReservation = () => {
             if (!category) return;
 
               const selectedPlan = selectedPlanByCategory[cat.categoryId];
-              const planIdToUse = selectedPlan === "plan1" 
-                ? publicPricingPlan1Id 
-                : selectedPlan === "plan2" 
-                  ? publicPricingPlan2Id 
-                  : publicPricingPlanId || null;
+              const planIdToUse = resolvePlanIdForCategorySelection(category, hotelSettings, selectedPlan);
 
             if (!planIdToUse) return;
 
@@ -2067,7 +2074,7 @@ const PublicReservation = () => {
         abortController.abort();
       };
     }
-  }, [selectedPlanByCategory, publicPricingPlan1Id, publicPricingPlan2Id]);
+  }, [selectedPlanByCategory, selectedCategory, selectedCategories, categories, hotelSettings, formData.checkinDate, formData.checkoutDate, establishment?.id]);
 
   // Recarregar dados quando o plano tarifário mudar (polling ou refetch)
   useEffect(() => {
@@ -2637,10 +2644,11 @@ const PublicReservation = () => {
     }
 
     // Verificar se há planos configurados e se foram selecionados
-    if ((publicPricingPlan1Id || publicPricingPlan2Id) && selectedCategories.length > 0) {
+    if (selectedCategories.length > 0) {
       for (const cat of selectedCategories) {
         const selectedPlan = selectedPlanByCategory[cat.categoryId];
-        if (!selectedPlan && (publicPricingPlan1Id || publicPricingPlan2Id)) {
+        const categoryRow = categories.find((c) => c.id === cat.categoryId);
+        if (!selectedPlan && categoryHasPublicPlans(categoryRow, hotelSettings)) {
           const categoryName = categories.find((c) => c.id === cat.categoryId)?.name || "categoria";
           toast.error(`Por favor, selecione um plano tarifário para a ${categoryName}`);
           setIsSubmitting(false);
@@ -2931,12 +2939,11 @@ const PublicReservation = () => {
             notes: cat.rooms > 1 ? `${formData.notes || ""} (Quarto ${i + 1} de ${cat.rooms} - ${category?.name || cat.categoryId})`.trim() : (formData.notes || null),
             checkin_time: hotelSettings?.checkin_time || null,
             checkout_time: hotelSettings?.checkout_time || null,
-            pricing_plan_id: (() => {
-              const selectedPlan = selectedPlanByCategory[cat.categoryId];
-              if (selectedPlan === "plan1") return publicPricingPlan1Id;
-              if (selectedPlan === "plan2") return publicPricingPlan2Id;
-              return publicPricingPlanId || null;
-            })(),
+            pricing_plan_id: resolvePlanIdForCategorySelection(
+              categories.find((c) => c.id === cat.categoryId),
+              hotelSettings,
+              selectedPlanByCategory[cat.categoryId],
+            ),
             created_by: null,
             expiration_date: null,
             channel: "direct" as const,
@@ -4011,6 +4018,7 @@ const PublicReservation = () => {
                     ? (categoryAvailableRooms[category.id] ?? null)
                     : null;
                   // Calcular número de noites
+                  const catPublicPlans = resolveCategoryPublicPlans(category, hotelSettings);
                   const nights = formData.checkinDate && formData.checkoutDate
                     ? (() => {
                         const [checkinYear, checkinMonth, checkinDay] = formData.checkinDate.split('-').map(Number);
@@ -4189,12 +4197,12 @@ const PublicReservation = () => {
                             )}
                           </div>
 
-                          {/* Preço - Exibir 2 planos se configurados */}
-                          {publicPricingPlan1Id || publicPricingPlan2Id ? (
+                          {/* Preço - Exibir planos configurados para esta categoria */}
+                          {catPublicPlans.plan1Id || catPublicPlans.plan2Id ? (
                             <div className="pt-4">
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 {/* Plano 1 */}
-                                {publicPricingPlan1Id && (
+                                {catPublicPlans.plan1Id && (
                                   <div 
                                     className={`p-4 rounded-lg ${theme.planCardBg} cursor-pointer transition-all ${theme.planCardHover} focus:outline-none ${
                                       selectedPlanByCategory[category.id] === "plan1"
@@ -4210,7 +4218,7 @@ const PublicReservation = () => {
                                   >
                                     <div className="flex items-start justify-between mb-2">
                                       <h4 className={`text-sm font-semibold ${theme.textSecondary}`}>
-                                        {publicPricingPlan1Title || "Plano 1"}
+                                        {catPublicPlans.plan1Title || "Plano 1"}
                                       </h4>
                                       {selectedPlanByCategory[category.id] === "plan1" && (
                                         <CheckCircle2 className={`w-5 h-5 ${theme.priceColor} flex-shrink-0`} />
@@ -4257,7 +4265,7 @@ const PublicReservation = () => {
                                 )}
 
                                 {/* Plano 2 */}
-                                {publicPricingPlan2Id && (
+                                {catPublicPlans.plan2Id && (
                                   <div 
                                     className={`p-4 rounded-lg ${theme.planCardBg} cursor-pointer transition-all ${theme.planCardHover} focus:outline-none ${
                                       selectedPlanByCategory[category.id] === "plan2"
@@ -4273,7 +4281,7 @@ const PublicReservation = () => {
                                   >
                                     <div className="flex items-start justify-between mb-2">
                                       <h4 className={`text-sm font-semibold ${theme.textSecondary}`}>
-                                        {publicPricingPlan2Title || "Plano 2"}
+                                        {catPublicPlans.plan2Title || "Plano 2"}
                                       </h4>
                                       {selectedPlanByCategory[category.id] === "plan2" && (
                                         <CheckCircle2 className={`w-5 h-5 ${theme.priceColor} flex-shrink-0`} />
@@ -5127,6 +5135,7 @@ const PublicReservation = () => {
                         {selectedCategories.map((cat, index) => {
                           const category = categories.find((c) => c.id === cat.categoryId);
                           const selectedPlan = selectedPlanByCategory[cat.categoryId];
+                          const catPublicPlans = resolveCategoryPublicPlans(category, hotelSettings);
                           
                           // Usar preços recalculados especificamente para esta categoria no resumo
                           const plan1PricePerRoomPerNight = summaryPlanPrices[cat.categoryId]?.plan1;
@@ -5169,14 +5178,14 @@ const PublicReservation = () => {
                               </div>
 
                               {/* Seleção de Plano Tarifário para esta categoria */}
-                              {(publicPricingPlan1Id || publicPricingPlan2Id) && (plan1PricePerRoomPerNight !== undefined || plan2PricePerRoomPerNight !== undefined) && (
+                              {(catPublicPlans.plan1Id || catPublicPlans.plan2Id) && (plan1PricePerRoomPerNight !== undefined || plan2PricePerRoomPerNight !== undefined) && (
                                 <div className="mt-3 pt-3">
                                   <Label className={`text-xs font-semibold ${theme.textSecondary} mb-2 block`}>
                                     Selecionar Plano Tarifário:
                                   </Label>
                                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                                     {/* Plano 1 */}
-                                    {publicPricingPlan1Id && plan1PricePerRoomPerNight !== undefined && (
+                                    {catPublicPlans.plan1Id && plan1PricePerRoomPerNight !== undefined && (
                                       <div 
                                         className={`p-3 rounded-lg ${theme.planCardBg} cursor-pointer transition-all ${theme.planCardHover} focus:outline-none ${
                                           selectedPlan === "plan1"
@@ -5191,7 +5200,7 @@ const PublicReservation = () => {
                                       >
                                         <div className="flex items-start justify-between mb-1">
                                           <h5 className={`text-xs font-semibold ${theme.textSecondary}`}>
-                                            {publicPricingPlan1Title || "Plano 1"}
+                                            {catPublicPlans.plan1Title || "Plano 1"}
                                           </h5>
                                           {selectedPlan === "plan1" && (
                                             <CheckCircle2 className={`w-4 h-4 ${theme.priceColor} flex-shrink-0`} />
@@ -5215,7 +5224,7 @@ const PublicReservation = () => {
                                     )}
 
                                     {/* Plano 2 */}
-                                    {publicPricingPlan2Id && plan2PricePerRoomPerNight !== undefined && (
+                                    {catPublicPlans.plan2Id && plan2PricePerRoomPerNight !== undefined && (
                                       <div 
                                         className={`p-3 rounded-lg ${theme.planCardBg} cursor-pointer transition-all ${theme.planCardHover} focus:outline-none ${
                                           selectedPlan === "plan2"
@@ -5230,7 +5239,7 @@ const PublicReservation = () => {
                                       >
                                         <div className="flex items-start justify-between mb-1">
                                           <h5 className={`text-xs font-semibold ${theme.textSecondary}`}>
-                                            {publicPricingPlan2Title || "Plano 2"}
+                                            {catPublicPlans.plan2Title || "Plano 2"}
                                           </h5>
                                           {selectedPlan === "plan2" && (
                                             <CheckCircle2 className={`w-4 h-4 ${theme.priceColor} flex-shrink-0`} />

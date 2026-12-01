@@ -3190,6 +3190,12 @@ model room_categories {
   display_features        String[]                  @default([])
   display_order           Int?                      @default(0)
   show_in_public          Boolean?                  @default(true)
+  public_pricing_plan_1_inherit Boolean?            @default(true)
+  public_pricing_plan_1_id      String?             @db.Uuid
+  public_pricing_plan_1_title   String?
+  public_pricing_plan_2_inherit Boolean?            @default(true)
+  public_pricing_plan_2_id      String?             @db.Uuid
+  public_pricing_plan_2_title   String?
   highlight_badge         String?
   abbreviation            String?
   color                   String?                   @default("#445d85")

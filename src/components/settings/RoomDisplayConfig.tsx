@@ -403,7 +403,8 @@ const RoomDisplayConfig = () => {
                   Planos Tarifários para Exibição
                 </Label>
                 <p className="text-sm text-muted-foreground mb-4">
-                  Selecione até 2 planos tarifários que serão exibidos na página pública. Cada plano pode ter um título personalizado que aparecerá junto com o preço.
+                  Padrão do estabelecimento: até 2 planos exibidos em todas as categorias. Em cada categoria, em{" "}
+                  <strong>Categorias de Quartos</strong>, você pode substituir os planos apenas daquela categoria.
                 </p>
               </div>
 
@@ -803,6 +804,8 @@ const RoomDisplayConfig = () => {
                 <CategoryDisplayCard
                   key={category.id}
                   category={category}
+                  plans={plans || []}
+                  hotelPlanDefaults={settings}
                   onUpdate={(updates) => handleCategoryUpdate(category.id, updates)}
                   onPhotoUpload={(file) => handlePhotoUpload(file, category.id)}
                   onRemovePhoto={(index) => handleRemovePhoto(category.id, index)}
@@ -894,8 +897,120 @@ const RoomDisplayConfig = () => {
   );
 };
 
+function CategoryPublicPricingPlanSlot({
+  slot,
+  category,
+  plans,
+  hotelDefaults,
+  onUpdate,
+}: {
+  slot: 1 | 2;
+  category: any;
+  plans: Array<{ id: string; name: string; is_active?: boolean | null }>;
+  hotelDefaults: any;
+  onUpdate: (updates: Record<string, unknown>) => Promise<void> | void;
+}) {
+  const inheritKey = slot === 1 ? "public_pricing_plan_1_inherit" : "public_pricing_plan_2_inherit";
+  const idKey = slot === 1 ? "public_pricing_plan_1_id" : "public_pricing_plan_2_id";
+  const titleKey = slot === 1 ? "public_pricing_plan_1_title" : "public_pricing_plan_2_title";
+  const defaultId = slot === 1 ? hotelDefaults?.public_pricing_plan_1_id : hotelDefaults?.public_pricing_plan_2_id;
+  const defaultTitle = slot === 1 ? hotelDefaults?.public_pricing_plan_1_title : hotelDefaults?.public_pricing_plan_2_title;
+
+  const inherit = category[inheritKey] !== false;
+  const [useDefault, setUseDefault] = useState(inherit);
+  const [planId, setPlanId] = useState<string | null>(category[idKey] ?? null);
+  const [title, setTitle] = useState(category[titleKey] || "");
+
+  useEffect(() => {
+    setUseDefault(category[inheritKey] !== false);
+    setPlanId(category[idKey] ?? null);
+    setTitle(category[titleKey] || "");
+  }, [category, inheritKey, idKey, titleKey]);
+
+  const save = async (updates: Record<string, unknown>) => {
+    try {
+      await onUpdate(updates);
+      toast.success(`Plano ${slot} da categoria atualizado`);
+    } catch (error: any) {
+      toast.error(error.message || "Erro ao salvar plano da categoria");
+    }
+  };
+
+  return (
+    <div className="space-y-3 rounded-lg border bg-white p-4">
+      <div className="flex items-center justify-between gap-2">
+        <Label className="text-sm font-semibold">Plano tarifário {slot}</Label>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Switch
+            checked={useDefault}
+            onCheckedChange={async (checked) => {
+              setUseDefault(checked);
+              await save({ [inheritKey]: checked });
+            }}
+          />
+          <span>Usar padrão do estabelecimento</span>
+        </div>
+      </div>
+      {useDefault ? (
+        <p className="text-xs text-muted-foreground">
+          {defaultId ? (
+            <>
+              Herdado:{" "}
+              <strong>{plans.find((p) => p.id === defaultId)?.name || "Plano configurado"}</strong>
+              {defaultTitle ? ` — título "${defaultTitle}"` : ""}
+            </>
+          ) : (
+            "Nenhum plano padrão configurado para o estabelecimento (esta categoria não exibirá este slot)."
+          )}
+        </p>
+      ) : (
+        <>
+          <Select
+            value={planId || "__none__"}
+            onValueChange={async (value) => {
+              const id = value === "__none__" ? null : value;
+              setPlanId(id);
+              await save({ [inheritKey]: false, [idKey]: id });
+            }}
+          >
+            <SelectTrigger>
+              <SelectValue placeholder="Selecione o plano" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__none__">Nenhum (não exibir)</SelectItem>
+              {plans.filter((p) => p.is_active !== false).map((plan) => (
+                <SelectItem key={plan.id} value={plan.id}>
+                  {plan.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {planId ? (
+            <div>
+              <Label className="text-xs text-muted-foreground">Título personalizado</Label>
+              <Input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                onBlur={async () => {
+                  if (title !== (category[titleKey] || "")) {
+                    await save({ [inheritKey]: false, [titleKey]: title });
+                  }
+                }}
+                placeholder={slot === 1 ? "Ex: Não reembolsável" : "Ex: Reembolsável"}
+                className="mt-1"
+              />
+            </div>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
 interface CategoryDisplayCardProps {
   category: any;
+  plans: Array<{ id: string; name: string; is_active?: boolean | null }>;
+  hotelPlanDefaults: any;
   onUpdate: (updates: any) => void;
   onPhotoUpload: (file: File) => void;
   onRemovePhoto: (index: number) => void;
@@ -907,6 +1022,8 @@ interface CategoryDisplayCardProps {
 
 const CategoryDisplayCard = ({
   category,
+  plans,
+  hotelPlanDefaults,
   onUpdate,
   onPhotoUpload,
   onRemovePhoto,
@@ -1108,6 +1225,31 @@ const CategoryDisplayCard = ({
               </div>
             </div>
           </div>
+
+          <div className="space-y-3">
+            <div>
+              <Label className="text-base font-medium mb-1 block">Planos tarifários na página pública</Label>
+              <p className="text-sm text-muted-foreground mb-3">
+                Opcional: substitua os planos padrão do estabelecimento só desta categoria.
+              </p>
+            </div>
+            <CategoryPublicPricingPlanSlot
+              slot={1}
+              category={category}
+              plans={plans}
+              hotelDefaults={hotelPlanDefaults}
+              onUpdate={onUpdate}
+            />
+            <CategoryPublicPricingPlanSlot
+              slot={2}
+              category={category}
+              plans={plans}
+              hotelDefaults={hotelPlanDefaults}
+              onUpdate={onUpdate}
+            />
+          </div>
+
+          <Separator className="my-4" />
 
           {/* Badge de destaque no Motor de Reservas */}
           <div>
