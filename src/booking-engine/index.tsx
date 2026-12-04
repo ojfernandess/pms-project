@@ -13,6 +13,7 @@ import {
   resolveCategoryPublicPlans,
 } from "@/lib/publicCategoryPricingPlans";
 import { buildStayQuoteFromNightlyRates } from "@/lib/publicStayQuote";
+import { useBookingEngineOpenNexoChat } from "@/hooks/useBookingEngineOpenNexoChat";
 
 // Declaração de tipos para Chatwoot SDK
 declare global {
@@ -886,6 +887,13 @@ const BookingEnginePage = () => {
   const chatButtonStyle = company?.booking_engine_chat_button_style || "custom";
   const whatsappDdi = company?.booking_engine_contact_whatsapp_ddi || null;
   const whatsappNumber = company?.booking_engine_contact_whatsapp_number || null;
+
+  useBookingEngineOpenNexoChat({
+    chatEnabled,
+    chatType,
+    chatBaseUrl,
+    chatWebsiteToken,
+  });
 
   // Atualizar favicon dinamicamente (identidade exclusiva do motor)
   // Cache busting (?v=company_id) alinhado ao SSR para evitar flash e cache incorreto

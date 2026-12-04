@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { fetchOpenNexoTemplates, type OpenNexoChannelConfig } from "../lib/opennexo.client";
 
 @Injectable()
 export class ChannelTemplatesService {
@@ -21,6 +22,20 @@ export class ChannelTemplatesService {
     const result: Record<string, unknown> = { channel: config.channel, internal };
     if (config.channel === "whatsapp_cloud") {
       result.meta = await metaTemplates(String(channelConfig.waba_id || channelConfig.phone_id || ""), String(channelConfig.access_token || ""));
+    }
+    if (config.channel === "opennexo") {
+      const fetched = await fetchOpenNexoTemplates(channelConfig as OpenNexoChannelConfig);
+      if (fetched.ok) {
+        result.meta = fetched.templates.map((t) => ({
+          name: t.name,
+          language: t.language,
+          status: t.status,
+          label: t.label ?? t.providerTemplateId ?? undefined,
+        }));
+      } else {
+        result.meta = [];
+        result.opennexo_error = fetched.error;
+      }
     }
     if (config.channel === "chatwoot") {
       Object.assign(result, await chatwootTemplates(channelConfig));

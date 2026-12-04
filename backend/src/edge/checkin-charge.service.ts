@@ -3,6 +3,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { buildWebCheckinLocatorUrl } from "../lib/web-checkin-public-url";
+import { sendOpenNexoTemplate, sendOpenNexoText, type OpenNexoChannelConfig } from "../lib/opennexo.client";
 
 const SITE_SETTINGS_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -384,6 +385,8 @@ async function sendViaChannel(
         return { ok: false, error: errorMessage(error) };
       }
     }
+    case "opennexo":
+      return sendOpenNexoText(channelConfig as OpenNexoChannelConfig, to, message);
     default:
       return { ok: false, error: `Canal não suportado: ${channel}` };
   }
@@ -710,10 +713,13 @@ Qualquer dúvida, responda esta mensagem.`;
     let sendResult: SendResult;
     if (templateSource === "meta" && selectedMeta.name) {
       const bodyParams = selectedMeta.variables.map((key) => vars[key] ?? "");
-      sendResult =
-        config.channel === "chatwoot"
-          ? await sendViaChatwootMetaTemplate(channelConfig, to, selectedMeta.name, selectedMeta.language, bodyParams)
-          : await sendViaChannelMetaTemplate(channelConfig, to, selectedMeta.name, selectedMeta.language, bodyParams);
+      if (config.channel === "chatwoot") {
+        sendResult = await sendViaChatwootMetaTemplate(channelConfig, to, selectedMeta.name, selectedMeta.language, bodyParams);
+      } else if (config.channel === "opennexo") {
+        sendResult = await sendOpenNexoTemplate(channelConfig as OpenNexoChannelConfig, to, selectedMeta.name, bodyParams);
+      } else {
+        sendResult = await sendViaChannelMetaTemplate(channelConfig, to, selectedMeta.name, selectedMeta.language, bodyParams);
+      }
     } else {
       sendResult = await sendViaChannel(config.channel, channelConfig, to, message, reservationId);
     }

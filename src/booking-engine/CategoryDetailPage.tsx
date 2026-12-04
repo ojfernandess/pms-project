@@ -28,6 +28,7 @@ import {
   Linkedin
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { useBookingEngineOpenNexoChat } from "@/hooks/useBookingEngineOpenNexoChat";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { LanguageSelector } from "@/components/layout/LanguageSelector";
@@ -352,6 +353,13 @@ const CategoryDetailPage = () => {
   const chatButtonStyle = company?.booking_engine_chat_button_style || "custom";
   const whatsappDdi = company?.booking_engine_contact_whatsapp_ddi || null;
   const whatsappNumber = company?.booking_engine_contact_whatsapp_number || null;
+
+  useBookingEngineOpenNexoChat({
+    chatEnabled,
+    chatType,
+    chatBaseUrl,
+    chatWebsiteToken,
+  });
 
   // Carregar Chatwoot quando habilitado (apenas se tipo for chatwoot)
   useEffect(() => {

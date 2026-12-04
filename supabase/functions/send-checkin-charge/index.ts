@@ -1,6 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { buildWebCheckinLocatorUrl } from "../_shared/webCheckinPublicUrl.ts";
+import { sendOpenNexoTemplate, sendOpenNexoText, type OpenNexoChannelConfig } from "../_shared/opennexo.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -417,6 +418,8 @@ async function sendViaChannel(
         return { ok: false, error: (e as Error).message };
       }
     }
+    case "opennexo":
+      return sendOpenNexoText(channelConfig as OpenNexoChannelConfig, to, message);
     default:
       return { ok: false, error: `Canal não suportado: ${channel}` };
   }
@@ -797,6 +800,13 @@ Qualquer dúvida, responda esta mensagem.`;
           const bodyParams = selectedMeta.variables.map((key) => vars[key] ?? "");
           if (config.channel === "chatwoot") {
             sendResult = await sendViaChatwootMetaTemplate(channelConfig, to, selectedMeta.name, selectedMeta.language, bodyParams);
+          } else if (config.channel === "opennexo") {
+            sendResult = await sendOpenNexoTemplate(
+              channelConfig as OpenNexoChannelConfig,
+              to,
+              selectedMeta.name,
+              bodyParams,
+            );
           } else {
             sendResult = await sendViaChannelMetaTemplate(channelConfig, to, selectedMeta.name, selectedMeta.language, bodyParams);
           }

@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { fetchOpenNexoTemplates, type OpenNexoChannelConfig } from "../_shared/opennexo.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -53,7 +54,7 @@ serve(async (req) => {
     const result: {
       channel: string;
       internal: Array<{ id: string; name: string; body: string }>;
-      meta?: Array<{ name: string; language: string; status?: string }>;
+      meta?: Array<{ name: string; language: string; status?: string; label?: string }>;
       chatwoot?: Array<{ id: number; short_code: string; content: string }>;
       chatwoot_inbox?: { id: number; channel_type?: string; provider?: string; is_whatsapp_cloud: boolean };
     } = {
@@ -96,6 +97,21 @@ serve(async (req) => {
         }
       } else {
         result.meta = [];
+      }
+    }
+
+    if (channel === "opennexo") {
+      const fetched = await fetchOpenNexoTemplates(channelConfig as OpenNexoChannelConfig);
+      if (fetched.ok) {
+        result.meta = fetched.templates.map((t) => ({
+          name: t.name,
+          language: t.language,
+          status: t.status,
+          label: t.label ?? t.providerTemplateId ?? undefined,
+        }));
+      } else {
+        result.meta = [];
+        (result as Record<string, unknown>).opennexo_error = fetched.error;
       }
     }
 

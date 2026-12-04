@@ -6,6 +6,7 @@ import type { Locale } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { supabase } from "@/integrations/supabase/client";
 import { invokePmsFunction } from "@/lib/pmsApi";
+import { OPENNEXO_DEFAULT_BASE_URL } from "@/lib/opennexo/opennexoApi";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -177,7 +178,7 @@ Em breve entraremos em contato com a atualização.
 
 type SendTiming = "after_confirmation" | "days_before_checkin" | "after_ota" | "manual";
 type AmountType = "total" | "percent" | "fixed";
-type ChannelType = "whatsapp_cloud" | "chatwoot" | "evolution_api" | "webhook";
+type ChannelType = "whatsapp_cloud" | "chatwoot" | "evolution_api" | "webhook" | "opennexo";
 type TemplateSource = "internal" | "meta" | "chatwoot";
 type MetaIntentKey =
   | "checkin_reminder"
@@ -253,6 +254,7 @@ const DEFAULT_META_TEMPLATES_BY_INTENT: MetaTemplatesByIntent = {
 
 const CHANNEL_LABELS: Record<ChannelType, string> = {
   whatsapp_cloud: "WhatsApp Cloud API",
+  opennexo: "OpenNexo (Agents Labs)",
   chatwoot: "Chatwoot",
   evolution_api: "Evolution API",
   webhook: "Webhook (URL)",
@@ -1128,15 +1130,23 @@ export default function CheckinChargeSettings({
       if (error) throw error;
       return (data ?? { internal: [], meta: [], chatwoot: [] }) as {
         internal: Array<{ id: string; name: string; body: string }>;
-        meta?: Array<{ name: string; language: string; status?: string }>;
+        meta?: Array<{ name: string; language: string; status?: string; label?: string }>;
         chatwoot?: Array<{ id: number; short_code: string; content: string }>;
         chatwoot_inbox?: { id: number; channel_type?: string; provider?: string; is_whatsapp_cloud: boolean };
       };
     },
-    enabled: !!establishmentUuid && !!config && (channel === "whatsapp_cloud" || channel === "chatwoot"),
+    enabled: !!establishmentUuid && !!config && (channel === "whatsapp_cloud" || channel === "chatwoot" || channel === "opennexo"),
   });
   const chatwootSupportsMeta = channel === "chatwoot" && channelTemplates?.chatwoot_inbox?.is_whatsapp_cloud === true;
-  const metaAvailableForCurrentChannel = channel === "whatsapp_cloud" || chatwootSupportsMeta;
+  const metaAvailableForCurrentChannel = channel === "whatsapp_cloud" || channel === "opennexo" || chatwootSupportsMeta;
+  const metaTemplatesProviderLabel =
+    channel === "opennexo" ? "OpenNexo" : channel === "whatsapp_cloud" ? "Meta" : "WhatsApp (Meta)";
+
+  useEffect(() => {
+    if (channel === "opennexo" && templateSource === "internal") {
+      setTemplateSource("meta");
+    }
+  }, [channel, templateSource]);
 
   const updateMetaIntent = (intent: MetaIntentKey, patch: Partial<MetaTemplateSelection>) => {
     setMetaTemplatesByIntent((prev) => ({
@@ -1805,6 +1815,75 @@ export default function CheckinChargeSettings({
                     </div>
                   </div>
                 )}
+                {channel === "opennexo" && (
+                  <div className="rounded-lg border p-4 space-y-4">
+                    <Label className="text-base">OpenNexo (Agents Labs)</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Use o token de perfil <span className="font-mono">ocu_…</span>, organização e caixa WhatsApp do painel OpenNexo.
+                      Templates via GET /api/v1/templates; envio via POST /api/v1/sendTemplate.
+                    </p>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div className="space-y-2 sm:col-span-2">
+                        <Label>URL base da API</Label>
+                        <Input
+                          placeholder={OPENNEXO_DEFAULT_BASE_URL}
+                          value={(channelConfig.base_url as string) ?? OPENNEXO_DEFAULT_BASE_URL}
+                          onChange={(e) => setChannelConfigField("base_url", e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-2 sm:col-span-2">
+                        <Label>Token de API (Bearer ocu_…)</Label>
+                        <Input
+                          type="password"
+                          placeholder="ocu_..."
+                          value={(channelConfig.api_token as string) ?? ""}
+                          onChange={(e) => setChannelConfigField("api_token", e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Organization ID</Label>
+                        <Input
+                          placeholder="UUID da organização"
+                          value={(channelConfig.organization_id as string) ?? ""}
+                          onChange={(e) => setChannelConfigField("organization_id", e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Inbox ID (WhatsApp)</Label>
+                        <Input
+                          placeholder="UUID da caixa"
+                          value={(channelConfig.inbox_id as string) ?? ""}
+                          onChange={(e) => setChannelConfigField("inbox_id", e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Fila de atendimento</Label>
+                        <Select
+                          value={(channelConfig.inbox_type as string) === "human" ? "human" : "ai"}
+                          onValueChange={(v) => setChannelConfigField("inbox_type", v)}
+                        >
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="ai">Bot / IA (PENDING)</SelectItem>
+                            <SelectItem value="human">Humano</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="flex items-center gap-2 pt-6">
+                        <Switch
+                          id="opennexo-send-wa"
+                          checked={channelConfig.send_to_wa !== false}
+                          onCheckedChange={(v) => setChannelConfigField("send_to_wa", v)}
+                        />
+                        <Label htmlFor="opennexo-send-wa" className="cursor-pointer">
+                          Enviar de fato no WhatsApp (sendToWA)
+                        </Label>
+                      </div>
+                    </div>
+                  </div>
+                )}
                 {channel === "webhook" && (
                   <div className="rounded-lg border p-4 space-y-4">
                     <Label className="text-base">Webhook</Label>
@@ -1899,8 +1978,12 @@ export default function CheckinChargeSettings({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="internal">Sistema / Evolution API (criar templates abaixo)</SelectItem>
-                      <SelectItem value="meta" disabled={!metaAvailableForCurrentChannel}>Meta (WhatsApp oficial)</SelectItem>
+                      <SelectItem value="internal" disabled={channel === "opennexo"}>
+                        Sistema / Evolution API (criar templates abaixo)
+                      </SelectItem>
+                      <SelectItem value="meta" disabled={!metaAvailableForCurrentChannel}>
+                        {channel === "opennexo" ? "OpenNexo (templates WhatsApp)" : "Meta (WhatsApp oficial)"}
+                      </SelectItem>
                       <SelectItem value="chatwoot" disabled={channel !== "chatwoot"}>Chatwoot (Canned Responses)</SelectItem>
                     </SelectContent>
                   </Select>
@@ -2039,14 +2122,14 @@ export default function CheckinChargeSettings({
                           onClick={async () => {
                             const { error } = await refetchChannelTemplates();
                             if (error) {
-                              toast.error("Falha ao sincronizar templates Meta.");
+                              toast.error(`Falha ao sincronizar templates ${metaTemplatesProviderLabel}.`);
                               return;
                             }
-                            toast.success("Templates Meta sincronizados.");
+                            toast.success(`Templates ${metaTemplatesProviderLabel} sincronizados.`);
                           }}
                         >
                           {channelTemplatesFetching ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                          Sincronizar templates Meta
+                          Sincronizar templates {metaTemplatesProviderLabel}
                         </Button>
                       </div>
                       {([
@@ -2062,7 +2145,7 @@ export default function CheckinChargeSettings({
                           <Label className="text-sm">{intentLabel}</Label>
                           <div className="grid gap-4 sm:grid-cols-2">
                             <div className="space-y-2">
-                              <Label>Template Meta</Label>
+                              <Label>Template {metaTemplatesProviderLabel}</Label>
                               <Select
                                 value={metaTemplatesByIntent[intentKey].name ? `${metaTemplatesByIntent[intentKey].name}|${metaTemplatesByIntent[intentKey].language || "pt_BR"}` : "none"}
                                 onValueChange={(v) => {
@@ -2082,7 +2165,8 @@ export default function CheckinChargeSettings({
                                   <SelectItem value="none">Selecione um template</SelectItem>
                                   {(channelTemplates?.meta ?? []).map((t) => (
                                     <SelectItem key={`${intentKey}-${t.name}-${t.language}`} value={`${t.name}|${t.language || "pt_BR"}`}>
-                                      {t.name} ({t.language})
+                                      {t.label ? `${t.label} — ${t.name}` : t.name} ({t.language})
+                                      {t.status ? ` · ${t.status}` : ""}
                                     </SelectItem>
                                   ))}
                                 </SelectContent>

@@ -27,6 +27,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { useNavigate } from "react-router-dom";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { BookingEngineDeployChecklist } from "@/components/booking-engine/BookingEngineDeployChecklist";
+import { OPENNEXO_DEFAULT_BASE_URL } from "@/lib/opennexo/opennexoApi";
 import {
   ensureBookingEngineDomain,
   verifyBookingEngineDomain,
@@ -1830,9 +1831,16 @@ const BookingEngineSettings = () => {
                           <Select 
                             defaultValue={company?.booking_engine_chat_type || "chatwoot"}
                         onValueChange={(value) => {
-                          updateCompanyMutation.mutate({
-                                booking_engine_chat_type: value,
-                          });
+                          const patch: Record<string, string | null> = {
+                            booking_engine_chat_type: value,
+                          };
+                          if (
+                            value === "opennexo" &&
+                            !(company?.booking_engine_chat_base_url || "").trim()
+                          ) {
+                            patch.booking_engine_chat_base_url = OPENNEXO_DEFAULT_BASE_URL;
+                          }
+                          updateCompanyMutation.mutate(patch);
                         }}
                       >
                             <SelectTrigger className="h-11">
@@ -1840,11 +1848,12 @@ const BookingEngineSettings = () => {
                         </SelectTrigger>
                         <SelectContent>
                               <SelectItem value="chatwoot">Chatwoot</SelectItem>
+                              <SelectItem value="opennexo">OpenNexo (widget)</SelectItem>
                               <SelectItem value="whatsapp">WhatsApp</SelectItem>
                         </SelectContent>
                       </Select>
                           <p className="text-xs text-slate-500">
-                            Escolha entre Chatwoot ou WhatsApp para contato direto com hóspedes
+                            Chatwoot, widget OpenNexo (Agents Labs) ou botão flutuante do WhatsApp
                           </p>
                     </div>
 
@@ -1918,6 +1927,56 @@ const BookingEngineSettings = () => {
                           </div>
                         )}
 
+                        {company?.booking_engine_chat_type === "opennexo" && (
+                          <div className="space-y-4 pt-4 border-t">
+                            <p className="text-xs text-slate-500">
+                              O motor carrega o widget público OpenNexo (settings +{" "}
+                              <span className="font-mono">opennexo-widget.js</span>). Use o website token emitido no painel OpenNexo.
+                            </p>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                              <div className="space-y-2">
+                                <Label className="text-sm font-medium text-slate-700">URL base da API OpenNexo</Label>
+                                <Input
+                                  placeholder={OPENNEXO_DEFAULT_BASE_URL}
+                                  defaultValue={
+                                    company?.booking_engine_chat_base_url?.trim() || OPENNEXO_DEFAULT_BASE_URL
+                                  }
+                                  onBlur={(e) => {
+                                    const value = e.target.value.trim() || OPENNEXO_DEFAULT_BASE_URL;
+                                    if (value !== (company?.booking_engine_chat_base_url || "")) {
+                                      updateCompanyMutation.mutate({
+                                        booking_engine_chat_base_url: value,
+                                      });
+                                    }
+                                  }}
+                                  className="h-11"
+                                />
+                              </div>
+                              <div className="space-y-2">
+                                <Label className="text-sm font-medium text-slate-700">Website token</Label>
+                                <Input
+                                  type="password"
+                                  placeholder="Token do widget público"
+                                  defaultValue={company?.booking_engine_chat_website_token || ""}
+                                  onBlur={(e) => {
+                                    const value = e.target.value.trim() || null;
+                                    if (value !== (company?.booking_engine_chat_website_token || "")) {
+                                      updateCompanyMutation.mutate({
+                                        booking_engine_chat_website_token: value,
+                                      });
+                                    }
+                                  }}
+                                  className="h-11"
+                                />
+                                <p className="text-xs text-slate-500">
+                                  Mesmo token usado em{" "}
+                                  <span className="font-mono">/api/v1/public/widget/…/settings</span>
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
                         {/* Configurações do WhatsApp */}
                         {company?.booking_engine_chat_type === "whatsapp" && (
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t">
@@ -1969,9 +2028,20 @@ const BookingEngineSettings = () => {
                             <div className="space-y-1">
                               <p className="text-sm font-medium text-blue-900">Status da Conexão</p>
                               <p className="text-xs text-blue-700">
-                                {company?.booking_engine_chat_base_url && company?.booking_engine_chat_website_token
-                                  ? "Configuração completa. O chat estará disponível no motor de reservas."
-                                  : "Preencha os campos acima para ativar o chat."}
+                                {(() => {
+                                  const type = company?.booking_engine_chat_type || "chatwoot";
+                                  if (type === "whatsapp") {
+                                    return company?.booking_engine_contact_whatsapp_ddi &&
+                                      company?.booking_engine_contact_whatsapp_number
+                                      ? "Configuração completa. O botão WhatsApp estará no motor."
+                                      : "Informe DDI e número do WhatsApp.";
+                                  }
+                                  return company?.booking_engine_chat_website_token &&
+                                    (company?.booking_engine_chat_base_url ||
+                                      type === "opennexo")
+                                    ? "Configuração completa. O chat estará disponível no motor de reservas."
+                                    : "Preencha os campos acima para ativar o chat.";
+                                })()}
                               </p>
                             </div>
                           </div>
