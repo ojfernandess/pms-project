@@ -332,17 +332,31 @@ async function loadPaymentsAndRefunds(
   };
 }
 
+const HOTEL_OTA_FINANCIAL_SELECT =
+  "establishment_id, booking_com_payout_day, ota_payout_rules, ota_partner_payment_carriers, ota_commission_settings, auto_payment_ota, auto_payment_channel_carrier_id, auto_payment_carrier_id";
+
+const HOTEL_OTA_FINANCIAL_SELECT_LEGACY =
+  "establishment_id, auto_payment_ota, auto_payment_channel_carrier_id, auto_payment_carrier_id";
+
+function isMissingColumnError(message: string): boolean {
+  return /coluna não encontrada|column not found/i.test(message);
+}
+
 async function loadOtaFinancialSettingsByEstablishment(
   establishmentIds: string[],
 ): Promise<Map<string, HotelOtaFinancialSettings>> {
   const map = new Map<string, HotelOtaFinancialSettings>();
   if (!establishmentIds.length) return map;
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("hotel_settings")
-    .select(
-      "establishment_id, booking_com_payout_day, ota_payout_rules, ota_partner_payment_carriers, ota_commission_settings, auto_payment_ota, auto_payment_channel_carrier_id, auto_payment_carrier_id",
-    )
+    .select(HOTEL_OTA_FINANCIAL_SELECT)
     .in("establishment_id", establishmentIds);
+  if (error && isMissingColumnError(error.message)) {
+    ({ data, error } = await supabase
+      .from("hotel_settings")
+      .select(HOTEL_OTA_FINANCIAL_SELECT_LEGACY)
+      .in("establishment_id", establishmentIds));
+  }
   if (error) throw new Error(error.message);
   for (const row of data || []) {
     const estId = String((row as any).establishment_id || "");
