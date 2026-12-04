@@ -35,19 +35,52 @@ type Props = {
 export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billingTotal, periodLabel }: Props) {
   const [mode, setMode] = useState<AnalyticMode>("vendas");
 
+  const salesTotals = useMemo(
+    () =>
+      salesRows.reduce(
+        (acc, r) => ({
+          lodging: acc.lodging + r.lodgingGross,
+          cleaning: acc.cleaning + r.cleaningFee,
+          gross: acc.gross + r.grossTotal,
+          net: acc.net + r.net,
+          carrierFees: acc.carrierFees + r.paymentCarrierFees,
+        }),
+        { lodging: 0, cleaning: 0, gross: 0, net: 0, carrierFees: 0 },
+      ),
+    [salesRows],
+  );
+
+  const billingTotals = useMemo(
+    () =>
+      billingRows.reduce(
+        (acc, r) => ({
+          lodging: acc.lodging + r.lodgingNightAmount,
+          cleaning: acc.cleaning + r.cleaningNightAmount,
+          total: acc.total + r.nightTotalAmount,
+          period: acc.period + r.periodAmount,
+        }),
+        { lodging: 0, cleaning: 0, total: 0, period: 0 },
+      ),
+    [billingRows],
+  );
+
   const exportRows = useMemo(() => {
     if (mode === "vendas") {
       return salesRows.map((r) => ({
         Hotel: r.establishmentName,
         Reserva: r.reservationDisplay,
+        Hospede: r.guestName,
+        Canal: r.channelDisplay,
         Criacao: r.createdAtLabel,
         Chegada: r.checkinLabel,
         Partida: r.checkoutLabel,
         Status: r.statusLabel,
-        Empresa: r.companyOrChannel,
         Diarias: r.nights,
-        Receita: r.gross,
-        Diaria_media: r.adr,
+        Valor_diarias: r.lodgingGross,
+        Taxa_limpeza: r.cleaningFee,
+        Total_diarias_mais_limpeza: r.grossTotal,
+        Diaria_media_hospedagem: r.adr,
+        Taxas_portador: r.paymentCarrierFees,
         Liquido: r.net,
       }));
     }
@@ -65,7 +98,9 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
       Partida: r.checkoutLabel,
       Status: r.statusLabel,
       Empresa: r.companyName,
-      Valor_atribuido_diaria: r.nightAttributedAmount,
+      Valor_diaria: r.lodgingNightAmount,
+      Taxa_limpeza: r.cleaningNightAmount,
+      Total_diaria_mais_limpeza: r.nightTotalAmount,
       Valor_no_periodo: r.periodAmount,
     }));
   }, [mode, salesRows, billingRows]);
@@ -86,7 +121,8 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
         <div>
           <h3 className="text-lg font-semibold">Analítico</h3>
           <p className="text-xs text-muted-foreground">
-            Detalhe linha a linha conforme o critério selecionado ({periodLabel}).
+            Detalhe linha a linha conforme o critério selecionado ({periodLabel}). Líquido de vendas:
+            comissão canal, repasse proprietário e taxas de Portadores (cartão).
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
@@ -122,14 +158,18 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                 <TableRow>
                   <TableHead>Hotel</TableHead>
                   <TableHead className="text-right">Reserva</TableHead>
+                  <TableHead>Hóspede</TableHead>
+                  <TableHead>Canal</TableHead>
                   <TableHead>Criação</TableHead>
                   <TableHead>Chegada</TableHead>
                   <TableHead>Partida</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Empresa</TableHead>
                   <TableHead className="text-right">Diárias</TableHead>
-                  <TableHead className="text-right">Receita</TableHead>
+                  <TableHead className="text-right">Valor diárias</TableHead>
+                  <TableHead className="text-right">Taxa limpeza</TableHead>
+                  <TableHead className="text-right">Total (diária + limpeza)</TableHead>
                   <TableHead className="text-right">Diária média</TableHead>
+                  <TableHead className="text-right">Taxas portador</TableHead>
                   <TableHead className="text-right">Líquido</TableHead>
                 </TableRow>
               </TableHeader>
@@ -138,21 +178,32 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                   <TableRow key={r.key}>
                     <TableCell className="whitespace-nowrap font-medium">{r.establishmentName}</TableCell>
                     <TableCell className="text-right tabular-nums">{r.reservationDisplay}</TableCell>
+                    <TableCell className="max-w-[160px] truncate text-xs">{r.guestName}</TableCell>
+                    <TableCell className="max-w-[140px] truncate text-xs">{r.channelDisplay}</TableCell>
                     <TableCell className="whitespace-nowrap text-xs">{r.createdAtLabel}</TableCell>
                     <TableCell className="whitespace-nowrap text-xs">{r.checkinLabel}</TableCell>
                     <TableCell className="whitespace-nowrap text-xs">{r.checkoutLabel}</TableCell>
                     <TableCell className="text-xs">{r.statusLabel}</TableCell>
-                    <TableCell className="max-w-[140px] truncate text-xs">{r.companyOrChannel || "—"}</TableCell>
                     <TableCell className="text-right">{r.nights}</TableCell>
-                    <TableCell className="text-right">{formatCurrency(r.gross)}</TableCell>
+                    <TableCell className="text-right">{formatCurrency(r.lodgingGross)}</TableCell>
+                    <TableCell className="text-right">{formatCurrency(r.cleaningFee)}</TableCell>
+                    <TableCell className="text-right">{formatCurrency(r.grossTotal)}</TableCell>
                     <TableCell className="text-right">{formatCurrency(r.adr)}</TableCell>
+                    <TableCell className="text-right text-muted-foreground">
+                      {r.paymentCarrierFees > 0 ? formatCurrency(r.paymentCarrierFees) : "—"}
+                    </TableCell>
                     <TableCell className="text-right">{formatCurrency(r.net)}</TableCell>
                   </TableRow>
                 ))}
                 <TableRow className="bg-muted/50 font-semibold">
                   <TableCell colSpan={8}>Total conferido ({salesRows.length} reserva(s))</TableCell>
-                  <TableCell className="text-right">{totalLabel}</TableCell>
-                  <TableCell colSpan={2} />
+                  <TableCell />
+                  <TableCell className="text-right">{formatCurrency(salesTotals.lodging)}</TableCell>
+                  <TableCell className="text-right">{formatCurrency(salesTotals.cleaning)}</TableCell>
+                  <TableCell className="text-right">{formatCurrency(salesTotals.gross)}</TableCell>
+                  <TableCell />
+                  <TableCell className="text-right">{formatCurrency(salesTotals.carrierFees)}</TableCell>
+                  <TableCell className="text-right">{formatCurrency(salesTotals.net)}</TableCell>
                 </TableRow>
               </TableBody>
             </Table>
@@ -173,7 +224,9 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                   <TableHead>Partida</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Empresa</TableHead>
-                  <TableHead className="text-right">Valor atribuído à diária</TableHead>
+                  <TableHead className="text-right">Valor diária</TableHead>
+                  <TableHead className="text-right">Taxa limpeza</TableHead>
+                  <TableHead className="text-right">Total (diária + limpeza)</TableHead>
                   <TableHead className="text-right">Valor considerado no período</TableHead>
                 </TableRow>
               </TableHeader>
@@ -193,7 +246,9 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                     <TableCell className="whitespace-nowrap text-xs">{r.checkoutLabel}</TableCell>
                     <TableCell className="text-xs">{r.statusLabel}</TableCell>
                     <TableCell className="max-w-[140px] truncate text-xs">{r.companyName}</TableCell>
-                    <TableCell className="text-right">{formatCurrency(r.nightAttributedAmount)}</TableCell>
+                    <TableCell className="text-right">{formatCurrency(r.lodgingNightAmount)}</TableCell>
+                    <TableCell className="text-right">{formatCurrency(r.cleaningNightAmount)}</TableCell>
+                    <TableCell className="text-right">{formatCurrency(r.nightTotalAmount)}</TableCell>
                     <TableCell className="text-right">{formatCurrency(r.periodAmount)}</TableCell>
                   </TableRow>
                 ))}
@@ -201,9 +256,10 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                   <TableCell colSpan={13}>
                     Total conferido ({toFiniteNumber(billingRows.length)} linha(s) de diária)
                   </TableCell>
-                  <TableCell colSpan={2} className="text-right">
-                    {totalLabel}
-                  </TableCell>
+                  <TableCell className="text-right">{formatCurrency(billingTotals.lodging)}</TableCell>
+                  <TableCell className="text-right">{formatCurrency(billingTotals.cleaning)}</TableCell>
+                  <TableCell className="text-right">{formatCurrency(billingTotals.total)}</TableCell>
+                  <TableCell className="text-right">{totalLabel}</TableCell>
                 </TableRow>
               </TableBody>
             </Table>

@@ -33,6 +33,8 @@ import {
   type PeriodReport,
   type SalesAnalyticRow,
   adr,
+  formatSalesChannelDisplay,
+  paymentCarrierFeeAmount,
 } from "@/lib/financial/operatingReportEngine";
 import { PARKING_FEE_KIND } from "@/lib/parkingFeeConfig";
 
@@ -208,6 +210,7 @@ async function loadPaymentsAndRefunds(
   extraPaymentEnd?: string,
 ) {
   const netByReservation = new Map<string, number>();
+  const carrierFeesByReservation = new Map<string, number>();
   const firstPaymentByReservation = new Map<string, string>();
   const extraReservationIds: string[] = [];
 
@@ -218,7 +221,9 @@ async function loadPaymentsAndRefunds(
       const chunk = reservationIds.slice(i, i + 200);
       const { data, error } = await supabase
         .from("payments")
-        .select("id, reservation_id, amount, payment_date, establishment_id")
+        .select(
+          "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee)",
+        )
         .in("reservation_id", chunk);
       if (error) throw new Error(error.message);
       payments.push(...(data || []));
@@ -228,7 +233,9 @@ async function loadPaymentsAndRefunds(
   if (extraPaymentStart && extraPaymentEnd && establishmentIds.length) {
     const { data, error } = await supabase
       .from("payments")
-      .select("id, reservation_id, amount, payment_date, establishment_id")
+      .select(
+        "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee)",
+      )
       .in("establishment_id", establishmentIds)
       .gte("payment_date", `${extraPaymentStart}T00:00:00`)
       .lte("payment_date", `${extraPaymentEnd}T23:59:59.999`);
@@ -269,13 +276,30 @@ async function loadPaymentsAndRefunds(
     }
     const net = Number(p.amount || 0) - (refundedByPayment.get(p.id) || 0);
     netByReservation.set(rid, (netByReservation.get(rid) || 0) + net);
+    const paymentType = Array.isArray((p as any).payment_types)
+      ? (p as any).payment_types[0]
+      : (p as any).payment_types;
+    const fee = paymentCarrierFeeAmount(
+      net > 0 ? net : Number(p.amount || 0),
+      String((p as any).payment_method || ""),
+      Number((p as any).installments) || 1,
+      paymentType,
+    );
+    if (fee > 0) {
+      carrierFeesByReservation.set(rid, (carrierFeesByReservation.get(rid) || 0) + fee);
+    }
     if (pd && net > 0) {
       const prev = firstPaymentByReservation.get(rid);
       if (!prev || pd < prev) firstPaymentByReservation.set(rid, pd);
     }
   }
 
-  return { netByReservation, firstPaymentByReservation, extraReservationIds: [...new Set(extraReservationIds)] };
+  return {
+    netByReservation,
+    carrierFeesByReservation,
+    firstPaymentByReservation,
+    extraReservationIds: [...new Set(extraReservationIds)],
+  };
 }
 
 async function normalizeReservations(
@@ -284,7 +308,8 @@ async function normalizeReservations(
   paymentWindow?: { startDate: string; endDate: string },
 ): Promise<NormalizedReservation[]> {
   const ids = rows.map((r) => r.id);
-  const { netByReservation, firstPaymentByReservation, extraReservationIds } = await loadPaymentsAndRefunds(
+  const { netByReservation, carrierFeesByReservation, firstPaymentByReservation, extraReservationIds } =
+    await loadPaymentsAndRefunds(
     ids,
     establishmentIds,
     paymentWindow?.startDate,
@@ -314,21 +339,30 @@ async function normalizeReservations(
     .in("establishment_id", establishmentIds);
 
   const otaByReservation = new Map<string, number>();
+  const otaNameByReservation = new Map<string, string>();
   if (allRows.length) {
     const otaLinks: any[] = [];
     const ids = allRows.map((r) => r.id);
     for (let i = 0; i < ids.length; i += 200) {
       const { data } = await supabase
         .from("ota_reservations")
-        .select("reservation_id, ota_channel_id")
+        .select("reservation_id, ota_channel_id, ota_channels(name)")
         .in("reservation_id", ids.slice(i, i + 200));
       otaLinks.push(...(data || []));
     }
     const rateByChannel = new Map((channels || []).map((c: any) => [c.id, Number(c.commission_rate || 0)]));
+    const nameByChannel = new Map((channels || []).map((c: any) => [c.id, String(c.name || "").trim()]));
     for (const link of otaLinks) {
       const rid = String(link.reservation_id || "");
-      const rate = rateByChannel.get(link.ota_channel_id);
+      const channelId = link.ota_channel_id;
+      const rate = rateByChannel.get(channelId);
       if (rid && rate != null) otaByReservation.set(rid, rate);
+      const embeddedName = Array.isArray(link.ota_channels)
+        ? link.ota_channels[0]?.name
+        : link.ota_channels?.name;
+      const channelName =
+        (embeddedName && String(embeddedName).trim()) || nameByChannel.get(channelId) || "";
+      if (rid && channelName) otaNameByReservation.set(rid, channelName);
     }
   }
 
@@ -351,6 +385,8 @@ async function normalizeReservations(
     firstPaymentDate: firstPaymentByReservation.get(r.id) || null,
     channelCommissionPct: matchChannelCommission(r, otaByReservation, channels || []),
     ownerPct: r.room_id ? ownerByRoom.get(r.room_id) || 0 : 0,
+    paymentCarrierFees: carrierFeesByReservation.get(r.id) || 0,
+    otaChannelName: otaNameByReservation.get(r.id) || "",
   }));
 }
 
@@ -449,12 +485,6 @@ function formatRateTypeLabel(planType: string | null | undefined): string {
   return "Padrão";
 }
 
-function formatChannelLabel(channel: string | null | undefined): string {
-  const ch = String(channel || "").trim();
-  if (!ch || ["direct", "direto", "balcão", "balcao"].includes(ch.toLowerCase())) return "";
-  return ch.toUpperCase();
-}
-
 function formatRateCodeLabel(plan?: { code?: string | null; name?: string | null } | null): string {
   const code = String(plan?.code || "").trim();
   const name = String(plan?.name || "").trim();
@@ -484,7 +514,9 @@ function buildAnalyticReservations(
       displayReservation,
       guestName,
       companyName,
-      channelLabel: formatChannelLabel(raw?.channel),
+      channelLabel: formatSalesChannelDisplay(raw?.channel, n.otaChannelName),
+      channelDisplay: formatSalesChannelDisplay(raw?.channel, n.otaChannelName),
+      otaChannelName: n.otaChannelName || "",
       establishmentName: est?.name || n.establishmentId,
       establishmentNumericId: est?.numericId ?? null,
       rateCodeLabel: formatRateCodeLabel(plan),
@@ -726,7 +758,7 @@ export async function fetchOperatingReport(filters: OperatingFilters): Promise<O
     endDate,
     cleaningFeeReportMode,
   );
-  const salesAnalyticTotal = salesAnalytic.reduce((sum, row) => sum + row.gross, 0);
+  const salesAnalyticTotal = salesAnalytic.reduce((sum, row) => sum + row.grossTotal, 0);
   const billingAnalyticTotal = billingAnalytic.reduce((sum, row) => sum + row.periodAmount, 0);
 
   return {

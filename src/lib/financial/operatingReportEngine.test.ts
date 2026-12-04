@@ -18,6 +18,8 @@ import {
   previousThreeCalendarMonths,
   rankMonthsByGross,
   splitRevenue,
+  paymentCarrierFeeAmount,
+  formatSalesChannelDisplay,
   stayNightCount,
   validateReportFilters,
   yoyChange,
@@ -34,6 +36,8 @@ function analytic(partial: Partial<AnalyticReservation> & Pick<AnalyticReservati
     guestName: "Hóspede Teste",
     companyName: "Empresa Teste",
     channelLabel: "BOOKING.COM",
+    channelDisplay: "Booking.com",
+    otaChannelName: "Booking.com",
     establishmentName: "Hotel Teste",
     establishmentNumericId: 25,
     rateCodeLabel: "PUBLIC - PUBLICA",
@@ -64,11 +68,44 @@ function res(partial: Partial<NormalizedReservation> & Pick<NormalizedReservatio
     firstPaymentDate: null,
     channelCommissionPct: 10,
     ownerPct: 50,
+    paymentCarrierFees: 0,
+    otaChannelName: "",
     ...partial,
   };
 }
 
 describe("operatingReportEngine", () => {
+  it("exibe Balcão sem vínculo OTA", () => {
+    expect(formatSalesChannelDisplay("direct", null)).toBe("Balcão");
+    expect(formatSalesChannelDisplay("direct", "Booking")).toBe("Booking");
+  });
+
+  it("calcula taxa de portador no cartão", () => {
+    const fee = paymentCarrierFeeAmount(1000, "credit_card", 3, {
+      card_fee: 2,
+      installments_2_6_fee: 3.5,
+      installments_7_12_fee: 5,
+    });
+    expect(fee).toBe(35);
+  });
+
+  it("analítico vendas: líquido desconta taxas de portador", () => {
+    const rows = computeSalesAnalyticRows(
+      [
+        analytic({
+          id: "s2",
+          createdAtDate: "2026-11-02",
+          totalAmount: 1000,
+          paymentCarrierFees: 20,
+        }),
+      ],
+      "2026-11-01",
+      "2026-11-30",
+    );
+    expect(rows[0].paymentCarrierFees).toBe(20);
+    expect(rows[0].net).toBeLessThan(1000);
+  });
+
   it("divide receita na ordem comissão → proprietário → líquido", () => {
     const s = splitRevenue(200, 10, 50);
     expect(s.channelCommission).toBe(20);
@@ -331,8 +368,9 @@ describe("operatingReportEngine", () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0].nights).toBe(1);
-    expect(rows[0].gross).toBe(513.26);
-    expect(rows[0].companyOrChannel).toBe("BOOKING.COM");
+    expect(rows[0].grossTotal).toBe(513.26);
+    expect(rows[0].channelDisplay).toBe("Booking.com");
+    expect(rows[0].guestName).toBe("Hóspede Teste");
   });
 
   it("analítico faturamento: uma linha por diária no intervalo", () => {

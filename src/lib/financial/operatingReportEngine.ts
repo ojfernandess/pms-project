@@ -53,6 +53,9 @@ export type NormalizedReservation = {
   firstPaymentDate: string | null;
   channelCommissionPct: number;
   ownerPct: number;
+  /** Taxas de cartão/portador (payment_types) nos pagamentos da reserva. */
+  paymentCarrierFees: number;
+  otaChannelName: string;
 };
 
 export const CANCELLED_STATUSES = new Set(["cancelled"]);
@@ -189,6 +192,47 @@ export type MonthlySalesBillingRow = {
  * 2. proprietário = (bruto − comissão) × (% proprietário / 100)
  * 3. líquido = bruto − comissão − proprietário
  */
+export type PaymentTypeFeeFields = {
+  card_fee?: number | null;
+  installments_2_6_fee?: number | null;
+  installments_7_12_fee?: number | null;
+};
+
+/** Mesma regra do fechamento financeiro / Portadores. */
+export function paymentCarrierFeeAmount(
+  amount: number,
+  paymentMethod: string,
+  installments: number,
+  paymentType: PaymentTypeFeeFields | null | undefined,
+): number {
+  if (String(paymentMethod || "") !== "credit_card" || !paymentType) return 0;
+  let feePercent = Number(paymentType.card_fee) || 0;
+  if (installments >= 2 && installments <= 6) {
+    feePercent = Number(paymentType.installments_2_6_fee) || 0;
+  } else if (installments >= 7 && installments <= 12) {
+    feePercent = Number(paymentType.installments_7_12_fee) || 0;
+  }
+  const base = Number(amount) || 0;
+  return base > 0 && feePercent > 0 ? (base * feePercent) / 100 : 0;
+}
+
+/** Balcão vs nome da OTA (quando vinculada). */
+export function formatSalesChannelDisplay(channel: string | null | undefined, otaChannelName?: string | null): string {
+  if (otaChannelName && String(otaChannelName).trim()) return String(otaChannelName).trim();
+  const ch = String(channel || "").trim().toLowerCase();
+  if (!ch || ["direct", "direto", "balcão", "balcao", "walk_in", "walk-in"].includes(ch)) {
+    return "Balcão";
+  }
+  const upper = formatChannelLabel(channel);
+  return upper || "Balcão";
+}
+
+export function formatChannelLabel(channel: string | null | undefined): string {
+  const ch = String(channel || "").trim();
+  if (!ch || ["direct", "direto", "balcão", "balcao"].includes(ch.toLowerCase())) return "";
+  return ch.toUpperCase();
+}
+
 export function splitRevenue(gross: number, channelPct: number, ownerPct: number): SplitAmounts {
   const g = Number(gross) || 0;
   const channelCommission = g * ((Number(channelPct) || 0) / 100);
@@ -844,6 +888,8 @@ export type AnalyticReservation = NormalizedReservation & {
   guestName: string;
   companyName: string;
   channelLabel: string;
+  channelDisplay: string;
+  otaChannelName: string;
   establishmentName: string;
   establishmentNumericId: number | null;
   rateCodeLabel: string;
@@ -857,15 +903,25 @@ export type SalesAnalyticRow = {
   key: string;
   establishmentName: string;
   reservationDisplay: string;
+  guestName: string;
+  channelDisplay: string;
   createdAtLabel: string;
   checkinLabel: string;
   checkoutLabel: string;
   statusLabel: string;
+  /** @deprecated use channelDisplay */
   companyOrChannel: string;
   nights: number;
+  /** Hospedagem (total_amount + estacionamento rateado na reserva). */
+  lodgingGross: number;
+  cleaningFee: number;
+  /** lodgingGross + cleaningFee */
+  grossTotal: number;
+  /** @deprecated use grossTotal */
   gross: number;
   adr: number;
   net: number;
+  paymentCarrierFees: number;
 };
 
 export type BillingAnalyticRow = {
@@ -884,6 +940,9 @@ export type BillingAnalyticRow = {
   checkoutLabel: string;
   statusLabel: string;
   companyName: string;
+  lodgingNightAmount: number;
+  cleaningNightAmount: number;
+  nightTotalAmount: number;
   nightAttributedAmount: number;
   periodAmount: number;
 };
@@ -905,15 +964,12 @@ export function formatAnalyticNightDate(date: string): string {
   return format(parseISO(toDateOnly(date)), "dd/MM/yyyy");
 }
 
-function splitReservationNet(
-  r: AnalyticReservation,
-  cleaningFeeReportMode: CleaningFeeReportMode = "lodging_only",
-): { gross: number; net: number } {
-  let gross = Number(r.totalAmount) || 0;
-  gross += Number(r.parkingFeeTotal) || 0;
-  if (cleaningFeeReportMode === "with_cleaning_allocated") gross += Number(r.cleaningFeeTotal) || 0;
-  const split = splitRevenue(gross, r.channelCommissionPct, r.ownerPct);
-  return { gross, net: split.net };
+function feeAmountsPerNight(feeTotal: number, nights: string[]): Map<string, number> {
+  const map = new Map<string, number>();
+  if (!nights.length || !(Number(feeTotal) > 0)) return map;
+  const parts = allocateCleaningFeePerNight(Number(feeTotal) || 0, nights.length);
+  nights.forEach((d, i) => map.set(d, parts[i] ?? 0));
+  return map;
 }
 
 export function computeSalesAnalyticRows(
@@ -927,20 +983,31 @@ export function computeSalesAnalyticRows(
     if (!isRevenueStatus(r.status, r.cancelledAt)) continue;
     if (!dateInRange(r.createdAtDate, startDate, endDate)) continue;
     const nights = enumerateStayNights(r.checkinDate, r.checkoutDate).length;
-    const { gross, net } = splitReservationNet(r, cleaningFeeReportMode);
+    const lodgingGross = (Number(r.totalAmount) || 0) + (Number(r.parkingFeeTotal) || 0);
+    const cleaningFee = Number(r.cleaningFeeTotal) || 0;
+    const grossTotal = lodgingGross + cleaningFee;
+    const split = splitRevenue(grossTotal, r.channelCommissionPct, r.ownerPct);
+    const carrierFees = Number(r.paymentCarrierFees) || 0;
+    const net = Math.max(0, split.net - carrierFees);
     rows.push({
       key: r.id,
       establishmentName: r.establishmentName,
       reservationDisplay: r.displayReservation,
+      guestName: r.guestName,
+      channelDisplay: r.channelDisplay,
       createdAtLabel: formatAnalyticDateTime(r.createdAtDate, null, r.createdAtIso),
       checkinLabel: formatAnalyticDateTime(r.checkinDate, r.checkinTime),
       checkoutLabel: formatAnalyticDateTime(r.checkoutDate, r.checkoutTime),
       statusLabel: reservationStatusLabel(r.status),
-      companyOrChannel: r.channelLabel,
+      companyOrChannel: r.channelDisplay,
       nights,
-      gross,
-      adr: adr(gross, nights),
+      lodgingGross,
+      cleaningFee,
+      grossTotal,
+      gross: grossTotal,
+      adr: adr(lodgingGross, nights),
       net,
+      paymentCarrierFees: carrierFees,
     });
   }
   return rows.sort((a, b) => b.createdAtLabel.localeCompare(a.createdAtLabel));
@@ -953,15 +1020,13 @@ export function computeBillingAnalyticRows(
   cleaningFeeReportMode: CleaningFeeReportMode = "lodging_only",
 ): BillingAnalyticRow[] {
   const rows: BillingAnalyticRow[] = [];
-  const allocateCleaning = cleaningFeeReportMode === "with_cleaning_allocated";
+  const allocateCleaningInTotal = cleaningFeeReportMode === "with_cleaning_allocated";
   for (const r of reservations) {
     if (!isRevenueStatus(r.status, r.cancelledAt)) continue;
     const nights = enumerateStayNights(r.checkinDate, r.checkoutDate);
     const nightAmounts = nightAmountsForStay(Number(r.totalAmount) || 0, r.checkinDate, r.checkoutDate);
-    const extraFeesPerNight = lodgingExtraFeesPerNight(nights, {
-      cleaningFeeTotal: allocateCleaning ? r.cleaningFeeTotal : 0,
-      parkingFeeTotal: r.parkingFeeTotal,
-    });
+    const parkingPerNight = feeAmountsPerNight(Number(r.parkingFeeTotal) || 0, nights);
+    const cleaningPerNight = feeAmountsPerNight(Number(r.cleaningFeeTotal) || 0, nights);
     const estLabel =
       r.establishmentNumericId != null
         ? `${r.establishmentName} (#${r.establishmentNumericId})`
@@ -972,7 +1037,11 @@ export function computeBillingAnalyticRows(
 
     for (const night of nights) {
       if (!dateInRange(night, startDate, endDate)) continue;
-      const amount = (nightAmounts.get(night) ?? 0) + (extraFeesPerNight.get(night) ?? 0);
+      const lodgingNightAmount =
+        (nightAmounts.get(night) ?? 0) + (parkingPerNight.get(night) ?? 0);
+      const cleaningNightAmount = cleaningPerNight.get(night) ?? 0;
+      const nightTotalAmount = lodgingNightAmount + cleaningNightAmount;
+      const periodAmount = allocateCleaningInTotal ? nightTotalAmount : lodgingNightAmount;
       rows.push({
         key: `${r.id}|${night}`,
         establishmentLabel: estLabel,
@@ -989,8 +1058,11 @@ export function computeBillingAnalyticRows(
         checkoutLabel: formatAnalyticDateTime(r.checkoutDate, r.checkoutTime),
         statusLabel: reservationStatusLabel(r.status),
         companyName: r.companyName,
-        nightAttributedAmount: amount,
-        periodAmount: amount,
+        lodgingNightAmount,
+        cleaningNightAmount,
+        nightTotalAmount,
+        nightAttributedAmount: periodAmount,
+        periodAmount,
       });
     }
   }
