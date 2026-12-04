@@ -70,6 +70,11 @@ function res(partial: Partial<NormalizedReservation> & Pick<NormalizedReservatio
     ownerPct: 50,
     paymentCarrierFees: 0,
     otaChannelName: "",
+    otaPartnerKey: "",
+    otaSourceChannelName: "",
+    expectedReceiptDate: null,
+    actualReceiptDate: null,
+    paymentCarrierLabel: "",
     ...partial,
   };
 }

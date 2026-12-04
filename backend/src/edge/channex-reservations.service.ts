@@ -9,6 +9,7 @@ import { ChannexOtaService } from "./channex-ota.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { computeWebCheckinExpiresAt } from "../lib/web-checkin-expiry";
 import { renderEmailTemplate } from "./email-template.util";
+import { normalizeOtaPartnerKey, resolveOtaPartnerCarrierId } from "../lib/ota-financial-config";
 
 type AnyObj = Record<string, unknown>;
 type Result = { status: number; body: unknown };
@@ -1587,11 +1588,18 @@ export class ChannexReservationsService {
     if (stay.amount <= 0) return null;
     const hotelSettings = await this.prisma.hotel_settings.findFirst({
       where: { establishment_id: stay.establishmentId },
-      select: { auto_payment_ota: true, auto_payment_carrier_id: true, auto_payment_channel_carrier_id: true, auto_payment_ota_channels: true },
+      select: {
+        auto_payment_ota: true,
+        auto_payment_carrier_id: true,
+        auto_payment_channel_carrier_id: true,
+        auto_payment_ota_channels: true,
+        ota_partner_payment_carriers: true,
+      },
     });
     if (hotelSettings?.auto_payment_ota !== true) return null;
     if (!partnerAllowed(hotelSettings.auto_payment_ota_channels, stay.otaName)) return null;
-    const configuredCarrierId = hotelSettings.auto_payment_channel_carrier_id || hotelSettings.auto_payment_carrier_id || null;
+    const partner = normalizeOtaPartnerKey(stay.otaName);
+    const configuredCarrierId = resolveOtaPartnerCarrierId(partner, hotelSettings);
     const marker = "Pré-pago via canal OTA (Channex)";
     const existing = await this.prisma.payments.findMany({
       where: { reservation_id: reservationId, notes: { contains: marker, mode: "insensitive" } },

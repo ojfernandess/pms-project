@@ -20,6 +20,7 @@ import { AiosellSyncService } from "./aiosell-sync.service";
 import { CheckinChargeService } from "./checkin-charge.service";
 import { EmailDispatchService } from "./email-dispatch.service";
 import { dedupeAdjacentSameSrcImages } from "./email-template.util";
+import { normalizeOtaPartnerKey, resolveOtaPartnerCarrierId } from "../lib/ota-financial-config";
 
 /**
  * Aiosell reservation webhook + manual/pull sync.
@@ -1249,7 +1250,13 @@ export class AiosellReservationsService {
     if (args.amount <= 0) return null;
     const settings = await this.prisma.hotel_settings.findFirst({
       where: { establishment_id: args.establishmentId },
-      select: { auto_payment_ota: true, auto_payment_carrier_id: true, auto_payment_channel_carrier_id: true, auto_payment_ota_channels: true },
+      select: {
+        auto_payment_ota: true,
+        auto_payment_carrier_id: true,
+        auto_payment_channel_carrier_id: true,
+        auto_payment_ota_channels: true,
+        ota_partner_payment_carriers: true,
+      },
     });
     const otaPrepaid = args.otaPrepaid === true;
     const autoEnabled = settings?.auto_payment_ota === true;
@@ -1277,7 +1284,9 @@ export class AiosellReservationsService {
           amount: new Prisma.Decimal(args.amount.toFixed(2)),
           payment_method: "deposit",
           payment_date: new Date(),
-          carrier_id: settings?.auto_payment_channel_carrier_id || settings?.auto_payment_carrier_id || null,
+          carrier_id: settings
+            ? resolveOtaPartnerCarrierId(normalizeOtaPartnerKey(args.partnerChannelName), settings)
+            : null,
           notes,
         },
       });

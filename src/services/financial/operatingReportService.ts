@@ -37,6 +37,13 @@ import {
   paymentCarrierFeeAmount,
 } from "@/lib/financial/operatingReportEngine";
 import { PARKING_FEE_KIND } from "@/lib/parkingFeeConfig";
+import {
+  parseHotelOtaFinancialSettings,
+  resolveOtaCommissionPct,
+  resolveOtaPartnerCarrierId,
+  type HotelOtaFinancialSettings,
+} from "@/lib/financial/otaFinancialConfig";
+import { computeOtaExpectedReceiptDate, resolveReservationOtaPartner } from "@/lib/financial/otaPayoutForecast";
 
 const RESERVATION_SELECT = `
   id,
@@ -212,6 +219,8 @@ async function loadPaymentsAndRefunds(
   const netByReservation = new Map<string, number>();
   const carrierFeesByReservation = new Map<string, number>();
   const firstPaymentByReservation = new Map<string, string>();
+  const carrierLabelByReservation = new Map<string, string>();
+  const carrierNetAmountByReservation = new Map<string, number>();
   const extraReservationIds: string[] = [];
 
   const payments: any[] = [];
@@ -222,7 +231,7 @@ async function loadPaymentsAndRefunds(
       const { data, error } = await supabase
         .from("payments")
         .select(
-          "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee)",
+          "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, carrier_id, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee), payment_carriers(code, description)",
         )
         .in("reservation_id", chunk);
       if (error) throw new Error(error.message);
@@ -234,7 +243,7 @@ async function loadPaymentsAndRefunds(
     const { data, error } = await supabase
       .from("payments")
       .select(
-        "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee)",
+        "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, carrier_id, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee), payment_carriers(code, description)",
       )
       .in("establishment_id", establishmentIds)
       .gte("payment_date", `${extraPaymentStart}T00:00:00`)
@@ -294,27 +303,96 @@ async function loadPaymentsAndRefunds(
     }
   }
 
+  for (const p of payments) {
+    const rid = String(p.reservation_id || "");
+    if (!rid) continue;
+    const net = Number(p.amount || 0) - (refundedByPayment.get(p.id) || 0);
+    if (net <= 0) continue;
+    const prevBest = carrierNetAmountByReservation.get(rid) || 0;
+    if (net >= prevBest) {
+      const carrier = Array.isArray((p as any).payment_carriers)
+        ? (p as any).payment_carriers[0]
+        : (p as any).payment_carriers;
+      const code = carrier?.code ? String(carrier.code) : "";
+      const desc = carrier?.description ? String(carrier.description) : "";
+      const label = code && desc ? `${code} - ${desc}` : code || desc || "";
+      if (label) {
+        carrierLabelByReservation.set(rid, label);
+        carrierNetAmountByReservation.set(rid, net);
+      }
+    }
+  }
+
   return {
     netByReservation,
     carrierFeesByReservation,
     firstPaymentByReservation,
+    carrierLabelByReservation,
     extraReservationIds: [...new Set(extraReservationIds)],
   };
+}
+
+async function loadOtaFinancialSettingsByEstablishment(
+  establishmentIds: string[],
+): Promise<Map<string, HotelOtaFinancialSettings>> {
+  const map = new Map<string, HotelOtaFinancialSettings>();
+  if (!establishmentIds.length) return map;
+  const { data, error } = await supabase
+    .from("hotel_settings")
+    .select(
+      "establishment_id, booking_com_payout_day, ota_payout_rules, ota_partner_payment_carriers, ota_commission_settings, auto_payment_ota, auto_payment_channel_carrier_id, auto_payment_carrier_id",
+    )
+    .in("establishment_id", establishmentIds);
+  if (error) throw new Error(error.message);
+  for (const row of data || []) {
+    const estId = String((row as any).establishment_id || "");
+    if (estId) map.set(estId, parseHotelOtaFinancialSettings(row as Record<string, unknown>));
+  }
+  return map;
+}
+
+async function loadCarrierLabels(carrierIds: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const ids = [...new Set(carrierIds.filter(Boolean))];
+  if (!ids.length) return map;
+  const { data, error } = await supabase.from("payment_carriers").select("id, code, description").in("id", ids);
+  if (error) return map;
+  for (const row of data || []) {
+    const id = String((row as any).id);
+    const code = String((row as any).code || "");
+    const desc = String((row as any).description || "");
+    map.set(id, code && desc ? `${code} - ${desc}` : code || desc || id);
+  }
+  return map;
 }
 
 async function normalizeReservations(
   rows: RawReservation[],
   establishmentIds: string[],
   paymentWindow?: { startDate: string; endDate: string },
+  otaSettingsByEstablishment?: Map<string, HotelOtaFinancialSettings>,
 ): Promise<NormalizedReservation[]> {
   const ids = rows.map((r) => r.id);
-  const { netByReservation, carrierFeesByReservation, firstPaymentByReservation, extraReservationIds } =
-    await loadPaymentsAndRefunds(
+  const {
+    netByReservation,
+    carrierFeesByReservation,
+    firstPaymentByReservation,
+    carrierLabelByReservation,
+    extraReservationIds,
+  } = await loadPaymentsAndRefunds(
     ids,
     establishmentIds,
     paymentWindow?.startDate,
     paymentWindow?.endDate,
   );
+  const otaSettings = otaSettingsByEstablishment ?? (await loadOtaFinancialSettingsByEstablishment(establishmentIds));
+  const configuredCarrierIds: string[] = [];
+  for (const s of otaSettings.values()) {
+    const fallback = s.autoPaymentChannelCarrierId || s.autoPaymentCarrierId;
+    if (fallback) configuredCarrierIds.push(fallback);
+    for (const id of Object.values(s.otaPartnerPaymentCarriers)) configuredCarrierIds.push(id);
+  }
+  const carrierLabelsById = await loadCarrierLabels(configuredCarrierIds);
 
   let extraRows: RawReservation[] = [];
   const missing = extraReservationIds.filter((id) => !ids.includes(id));
@@ -340,13 +418,14 @@ async function normalizeReservations(
 
   const otaByReservation = new Map<string, number>();
   const otaNameByReservation = new Map<string, string>();
+  const otaSourceByReservation = new Map<string, string>();
   if (allRows.length) {
     const otaLinks: any[] = [];
     const ids = allRows.map((r) => r.id);
     for (let i = 0; i < ids.length; i += 200) {
       const { data } = await supabase
         .from("ota_reservations")
-        .select("reservation_id, ota_channel_id, ota_channels(name)")
+        .select("reservation_id, ota_channel_id, ota_source_channel_name, ota_channels(name)")
         .in("reservation_id", ids.slice(i, i + 200));
       otaLinks.push(...(data || []));
     }
@@ -363,10 +442,32 @@ async function normalizeReservations(
       const channelName =
         (embeddedName && String(embeddedName).trim()) || nameByChannel.get(channelId) || "";
       if (rid && channelName) otaNameByReservation.set(rid, channelName);
+      const sourceName = link.ota_source_channel_name ? String(link.ota_source_channel_name).trim() : "";
+      if (rid && sourceName) otaSourceByReservation.set(rid, sourceName);
     }
   }
 
-  return allRows.map((r) => ({
+  return allRows.map((r) => {
+    const estSettings = otaSettings.get(r.establishment_id) || parseHotelOtaFinancialSettings(null);
+    const otaSource = otaSourceByReservation.get(r.id) || "";
+    const otaChannelName = otaNameByReservation.get(r.id) || "";
+    const partner = resolveReservationOtaPartner(otaSource, otaChannelName, r.channel);
+    const baseCommission = matchChannelCommission(r, otaByReservation, channels || []);
+    const channelCommissionPct = resolveOtaCommissionPct(partner, estSettings, baseCommission);
+    const expectedReceiptDate = computeOtaExpectedReceiptDate({
+      partner,
+      createdAtDate: toDateOnly(r.created_at),
+      checkinDate: toDateOnly(r.checkin_date),
+      checkoutDate: toDateOnly(r.checkout_date),
+      settings: estSettings,
+    });
+    const actualReceiptDate = firstPaymentByReservation.get(r.id) || null;
+    let paymentCarrierLabel = carrierLabelByReservation.get(r.id) || "";
+    if (!paymentCarrierLabel && estSettings.autoPaymentOta && partner && partner !== "Direct") {
+      const carrierId = resolveOtaPartnerCarrierId(partner, estSettings);
+      if (carrierId) paymentCarrierLabel = carrierLabelsById.get(carrierId) || "Portador channel";
+    }
+    return {
     id: r.id,
     establishmentId: r.establishment_id,
     roomId: r.room_id ? String(r.room_id) : null,
@@ -382,12 +483,18 @@ async function normalizeReservations(
     paymentStatus: r.payment_status,
     paidAmount: Number(r.paid_amount || 0),
     netPayments: netByReservation.get(r.id) || 0,
-    firstPaymentDate: firstPaymentByReservation.get(r.id) || null,
-    channelCommissionPct: matchChannelCommission(r, otaByReservation, channels || []),
+    firstPaymentDate: actualReceiptDate,
+    channelCommissionPct,
     ownerPct: r.room_id ? ownerByRoom.get(r.room_id) || 0 : 0,
     paymentCarrierFees: carrierFeesByReservation.get(r.id) || 0,
-    otaChannelName: otaNameByReservation.get(r.id) || "",
-  }));
+    otaChannelName: otaChannelName,
+    otaPartnerKey: partner || "",
+    otaSourceChannelName: otaSource,
+    expectedReceiptDate,
+    actualReceiptDate,
+    paymentCarrierLabel,
+    };
+  });
 }
 
 async function loadLodgingUnits(establishmentIds: string[]): Promise<LodgingUnitSnapshot[]> {
@@ -648,7 +755,8 @@ export async function fetchOperatingReport(filters: OperatingFilters): Promise<O
   const rawById = new Map(raw.map((r) => [r.id, r]));
 
   const paymentWindow = billingMode === "payment_attribution" ? { startDate: fetchStart, endDate: fetchEnd } : undefined;
-  const normalized = await normalizeReservations(raw, establishmentIds, paymentWindow);
+  const otaSettingsByEstablishment = await loadOtaFinancialSettingsByEstablishment(establishmentIds);
+  const normalized = await normalizeReservations(raw, establishmentIds, paymentWindow, otaSettingsByEstablishment);
 
   const periodOccupancy = computeOccupancyTotals(
     normalized,

@@ -56,6 +56,11 @@ export type NormalizedReservation = {
   /** Taxas de cartão/portador (payment_types) nos pagamentos da reserva. */
   paymentCarrierFees: number;
   otaChannelName: string;
+  otaPartnerKey: string;
+  otaSourceChannelName: string;
+  expectedReceiptDate: string | null;
+  actualReceiptDate: string | null;
+  paymentCarrierLabel: string;
 };
 
 export const CANCELLED_STATUSES = new Set(["cancelled"]);
@@ -922,6 +927,11 @@ export type SalesAnalyticRow = {
   adr: number;
   net: number;
   paymentCarrierFees: number;
+  saleDateLabel: string;
+  reservationDateLabel: string;
+  expectedReceiptLabel: string;
+  actualReceiptLabel: string;
+  paymentCarrierLabel: string;
 };
 
 export type BillingAnalyticRow = {
@@ -945,6 +955,9 @@ export type BillingAnalyticRow = {
   nightTotalAmount: number;
   nightAttributedAmount: number;
   periodAmount: number;
+  paymentCarrierLabel: string;
+  expectedReceiptLabel: string;
+  actualReceiptLabel: string;
 };
 
 export function formatAnalyticDateTime(date: string, time?: string | null, createdAtIso?: string): string {
@@ -961,6 +974,11 @@ export function formatAnalyticDateTime(date: string, time?: string | null, creat
 }
 
 export function formatAnalyticNightDate(date: string): string {
+  return format(parseISO(toDateOnly(date)), "dd/MM/yyyy");
+}
+
+export function formatAnalyticDateOnly(date: string | null | undefined): string {
+  if (!date || !String(date).trim()) return "—";
   return format(parseISO(toDateOnly(date)), "dd/MM/yyyy");
 }
 
@@ -1008,6 +1026,11 @@ export function computeSalesAnalyticRows(
       adr: adr(lodgingGross, nights),
       net,
       paymentCarrierFees: carrierFees,
+      saleDateLabel: formatAnalyticDateOnly(r.createdAtDate),
+      reservationDateLabel: formatAnalyticDateOnly(r.createdAtDate),
+      expectedReceiptLabel: formatAnalyticDateOnly(r.expectedReceiptDate),
+      actualReceiptLabel: formatAnalyticDateOnly(r.actualReceiptDate ?? r.firstPaymentDate),
+      paymentCarrierLabel: r.paymentCarrierLabel || "—",
     });
   }
   return rows.sort((a, b) => b.createdAtLabel.localeCompare(a.createdAtLabel));
@@ -1063,6 +1086,9 @@ export function computeBillingAnalyticRows(
         nightTotalAmount,
         nightAttributedAmount: periodAmount,
         periodAmount,
+        paymentCarrierLabel: r.paymentCarrierLabel || "—",
+        expectedReceiptLabel: formatAnalyticDateOnly(r.expectedReceiptDate),
+        actualReceiptLabel: formatAnalyticDateOnly(r.actualReceiptDate ?? r.firstPaymentDate),
       });
     }
   }

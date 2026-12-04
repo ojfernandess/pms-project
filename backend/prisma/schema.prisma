@@ -2293,6 +2293,10 @@ model hotel_settings {
   booking_engine_title                                                              String?
   auto_payment_ota_channels                                                         String[]          @default([])
   auto_payment_channel_carrier_id                                                   String?           @db.Uuid
+  booking_com_payout_day                                                            Int?              @default(1)
+  ota_payout_rules                                                                  Json?             @default("{}")
+  ota_partner_payment_carriers                                                      Json?             @default("{}")
+  ota_commission_settings                                                           Json?             @default("{\"enabled\":false,\"byPartner\":{}}")
   map_reservation_hover_preview                                                     Boolean?          @default(true)
   payment_carriers_hotel_settings_auto_payment_carrier_idTopayment_carriers         payment_carriers? @relation("hotel_settings_auto_payment_carrier_idTopayment_carriers", fields: [auto_payment_carrier_id], references: [id], onUpdate: NoAction)
   payment_carriers_hotel_settings_auto_payment_channel_carrier_idTopayment_carriers payment_carriers? @relation("hotel_settings_auto_payment_channel_carrier_idTopayment_carriers", fields: [auto_payment_channel_carrier_id], references: [id], onUpdate: NoAction)

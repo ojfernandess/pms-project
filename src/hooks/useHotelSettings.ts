@@ -71,6 +71,10 @@ export const useHotelSettings = (establishmentId?: string) => {
       auto_payment_carrier_id?: string;
       auto_payment_channel_carrier_id?: string;
       auto_payment_ota_channels?: string[];
+      booking_com_payout_day?: number;
+      ota_payout_rules?: Record<string, unknown>;
+      ota_partner_payment_carriers?: Record<string, string>;
+      ota_commission_settings?: { enabled?: boolean; byPartner?: Record<string, number> };
       policies?: any;
       fiscal_document_type?: string;
       invoice_email?: string;

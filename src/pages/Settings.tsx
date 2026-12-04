@@ -10,6 +10,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useHotelSettings } from "@/hooks/useHotelSettings";
+import {
+  DEFAULT_HOTEL_OTA_FINANCIAL,
+  OTA_FINANCIAL_PARTNERS,
+  parseHotelOtaFinancialSettings,
+} from "@/lib/financial/otaFinancialConfig";
 import { useApiSettings } from "@/hooks/useApiSettings";
 import { usePaymentCarriers } from "@/hooks/usePaymentCarriers";
 import { useSiteSettings } from "@/hooks/useSiteSettings";
@@ -117,6 +122,10 @@ const Settings = () => {
     auto_payment_carrier_id: "",
     auto_payment_channel_carrier_id: "",
     auto_payment_ota_channels: [] as string[],
+    booking_com_payout_day: 1,
+    ota_payout_rules: { ...DEFAULT_HOTEL_OTA_FINANCIAL.otaPayoutRules },
+    ota_partner_payment_carriers: {} as Record<string, string>,
+    ota_commission_settings: { enabled: false, byPartner: {} as Record<string, number> },
     enable_cleaning_notifications: true,
     map_reservation_hover_preview: true,
     fiscal_document_type: "both",
@@ -176,6 +185,10 @@ const Settings = () => {
         auto_payment_carrier_id: "",
         auto_payment_channel_carrier_id: "",
         auto_payment_ota_channels: [] as string[],
+        booking_com_payout_day: 1,
+        ota_payout_rules: { ...DEFAULT_HOTEL_OTA_FINANCIAL.otaPayoutRules },
+        ota_partner_payment_carriers: {},
+        ota_commission_settings: { enabled: false, byPartner: {} },
         enable_cleaning_notifications: true,
         map_reservation_hover_preview: true,
         fiscal_document_type: "both",
@@ -236,6 +249,15 @@ const Settings = () => {
         auto_payment_carrier_id: settings.auto_payment_carrier_id || "",
         auto_payment_channel_carrier_id: settings.auto_payment_channel_carrier_id || "",
         auto_payment_ota_channels: Array.isArray(settings.auto_payment_ota_channels) ? settings.auto_payment_ota_channels : [],
+        ...(() => {
+          const ota = parseHotelOtaFinancialSettings(settings as Record<string, unknown>);
+          return {
+            booking_com_payout_day: ota.bookingComPayoutDay,
+            ota_payout_rules: ota.otaPayoutRules,
+            ota_partner_payment_carriers: ota.otaPartnerPaymentCarriers,
+            ota_commission_settings: ota.otaCommissionSettings,
+          };
+        })(),
         enable_cleaning_notifications: settings.enable_cleaning_notifications !== undefined ? settings.enable_cleaning_notifications : true,
         map_reservation_hover_preview: settings.map_reservation_hover_preview !== undefined ? settings.map_reservation_hover_preview : true,
         fiscal_document_type: settings.fiscal_document_type || "both",
@@ -360,6 +382,10 @@ const Settings = () => {
         auto_payment_carrier_id: formData.auto_payment_carrier_id || undefined,
         auto_payment_channel_carrier_id: formData.auto_payment_channel_carrier_id || undefined,
         auto_payment_ota_channels: formData.auto_payment_ota_channels,
+        booking_com_payout_day: formData.booking_com_payout_day,
+        ota_payout_rules: formData.ota_payout_rules,
+        ota_partner_payment_carriers: formData.ota_partner_payment_carriers,
+        ota_commission_settings: formData.ota_commission_settings,
         timezone: formData.timezone,
       });
 
@@ -866,7 +892,7 @@ const Settings = () => {
                       </div>
 
                       <div>
-                        <Label htmlFor="auto_payment_channel_carrier_id">Portador de Pagamento do Channel *</Label>
+                        <Label htmlFor="auto_payment_channel_carrier_id">Portador padrão do channel (fallback)</Label>
                         <Select
                           value={formData.auto_payment_channel_carrier_id || "__none__"}
                           onValueChange={(value) =>
@@ -891,10 +917,189 @@ const Settings = () => {
                           </SelectContent>
                         </Select>
                         <p className="text-xs text-muted-foreground mt-1">
-                          Os pagamentos automáticos de reservas do channel serão vinculados a este portador.
+                          Usado quando não houver portador específico por OTA abaixo.
                         </p>
                       </div>
+
+                      <div className="space-y-3 rounded-lg border p-3">
+                        <Label>Portador por parceiro OTA</Label>
+                        {OTA_FINANCIAL_PARTNERS.filter((p) => p !== "Direct" && p !== "Outros").map((partner) => (
+                          <div key={partner} className="grid gap-2 sm:grid-cols-2 sm:items-center">
+                            <span className="text-sm">{partner}</span>
+                            <Select
+                              value={formData.ota_partner_payment_carriers[partner] || "__none__"}
+                              onValueChange={(value) =>
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  ota_partner_payment_carriers: {
+                                    ...prev.ota_partner_payment_carriers,
+                                    [partner]: value === "__none__" ? "" : value,
+                                  },
+                                }))
+                              }
+                            >
+                              <SelectTrigger>
+                                <SelectValue placeholder="Portador" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="__none__">Usar portador padrão</SelectItem>
+                                {carriers
+                                  .filter((c: any) => c.is_active)
+                                  .map((carrier: any) => (
+                                    <SelectItem key={`${partner}-${carrier.id}`} value={carrier.id}>
+                                      {carrier.code} - {carrier.description}
+                                    </SelectItem>
+                                  ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        ))}
+                      </div>
                     </>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-lg font-semibold mb-4">Previsão de recebimento e comissões OTA</h3>
+                <p className="text-sm text-muted-foreground mb-4">
+                  Regras usadas no Faturamento de vendas para previsão de recebimento e, se ativo, comissão líquida na dashboard.
+                </p>
+                <div className="space-y-4">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label>Dia do repasse Booking.com</Label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={28}
+                        value={formData.booking_com_payout_day}
+                        onChange={(e) =>
+                          setFormData({
+                            ...formData,
+                            booking_com_payout_day: Math.min(28, Math.max(1, Number(e.target.value) || 1)),
+                          })
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Mês seguinte ao check-out (ex.: estadia em jan → previsão em fev neste dia).
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 rounded-lg border p-3">
+                    <Label>Regra de previsão por parceiro</Label>
+                    {(["Booking.com", "Airbnb", "Expedia"] as const).map((partner) => {
+                      const rule = formData.ota_payout_rules[partner]?.rule || "";
+                      return (
+                        <div key={partner} className="grid gap-2 sm:grid-cols-2">
+                          <span className="text-sm self-center">{partner}</span>
+                          <Select
+                            value={String(rule)}
+                            onValueChange={(value) =>
+                              setFormData((prev) => ({
+                                ...prev,
+                                ota_payout_rules: {
+                                  ...prev.ota_payout_rules,
+                                  [partner]: {
+                                    ...prev.ota_payout_rules[partner],
+                                    rule: value,
+                                  },
+                                },
+                              }))
+                            }
+                          >
+                            <SelectTrigger>
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {partner === "Booking.com" && (
+                                <SelectItem value="booking_monthly">Repasse mensal (mês após check-out)</SelectItem>
+                              )}
+                              {partner === "Airbnb" && (
+                                <SelectItem value="airbnb_day_after_checkin">1 dia após o check-in</SelectItem>
+                              )}
+                              {partner === "Expedia" && (
+                                <>
+                                  <SelectItem value="expedia_evc_checkin">Cartão virtual — ativação no check-in</SelectItem>
+                                  <SelectItem value="expedia_evc_checkout">Cartão virtual — ativação no check-out</SelectItem>
+                                  <SelectItem value="expedia_bank_transfer">Transferência após check-out</SelectItem>
+                                  <SelectItem value="expedia_hotel_collect">Hotel Collect (sem repasse OTA)</SelectItem>
+                                </>
+                              )}
+                            </SelectContent>
+                          </Select>
+                          {partner === "Expedia" &&
+                            formData.ota_payout_rules.Expedia?.rule === "expedia_bank_transfer" && (
+                              <Input
+                                type="number"
+                                min={1}
+                                className="sm:col-span-2"
+                                placeholder="Dias após check-out"
+                                value={formData.ota_payout_rules.Expedia?.transferDays ?? 7}
+                                onChange={(e) =>
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    ota_payout_rules: {
+                                      ...prev.ota_payout_rules,
+                                      Expedia: {
+                                        ...prev.ota_payout_rules.Expedia,
+                                        transferDays: Number(e.target.value) || 7,
+                                      },
+                                    },
+                                  }))
+                                }
+                              />
+                            )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-lg border p-3">
+                    <div>
+                      <Label>Usar comissões configuradas no financeiro</Label>
+                      <p className="text-xs text-muted-foreground">
+                        Substitui a comissão do Channel Manager no cálculo do líquido (dashboard e analítico).
+                      </p>
+                    </div>
+                    <Switch
+                      checked={formData.ota_commission_settings.enabled === true}
+                      onCheckedChange={(checked) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          ota_commission_settings: { ...prev.ota_commission_settings, enabled: checked },
+                        }))
+                      }
+                    />
+                  </div>
+                  {formData.ota_commission_settings.enabled && (
+                    <div className="grid gap-3 sm:grid-cols-3 rounded-lg border p-3">
+                      {(["Booking.com", "Airbnb", "Expedia"] as const).map((partner) => (
+                        <div key={partner} className="space-y-1">
+                          <Label className="text-xs">{partner} (%)</Label>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step={0.01}
+                            value={formData.ota_commission_settings.byPartner?.[partner] ?? ""}
+                            onChange={(e) =>
+                              setFormData((prev) => ({
+                                ...prev,
+                                ota_commission_settings: {
+                                  ...prev.ota_commission_settings,
+                                  byPartner: {
+                                    ...(prev.ota_commission_settings.byPartner || {}),
+                                    [partner]: e.target.value === "" ? undefined : Number(e.target.value),
+                                  },
+                                },
+                              }))
+                            }
+                          />
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>
