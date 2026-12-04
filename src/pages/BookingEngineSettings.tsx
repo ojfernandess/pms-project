@@ -1930,8 +1930,10 @@ const BookingEngineSettings = () => {
                         {company?.booking_engine_chat_type === "opennexo" && (
                           <div className="space-y-4 pt-4 border-t">
                             <p className="text-xs text-slate-500">
-                              O motor carrega o widget público OpenNexo (settings +{" "}
-                              <span className="font-mono">opennexo-widget.js</span>). Use o website token emitido no painel OpenNexo.
+                              URL recomendada: <span className="font-mono">{OPENNEXO_DEFAULT_BASE_URL}</span> (não use{" "}
+                              <span className="font-mono">app.agentslabs.cloud</span>, que é do Chatwoot). O motor busca
+                              settings pelo backend do PMS (sem CORS no navegador) e carrega{" "}
+                              <span className="font-mono">opennexo-widget.js</span>.
                             </p>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                               <div className="space-y-2">

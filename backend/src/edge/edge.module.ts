@@ -32,6 +32,7 @@ import { HealthCheckService } from "./health-check.service";
 import { RobotsService } from "./robots.service";
 import { SiteSettingsService } from "./site-settings.service";
 import { PlatformDomainsService } from "./platform-domains.service";
+import { OpenNexoWidgetService } from "./opennexo-widget.service";
 import { InfraModule } from "../infra/infra.module";
 import { QueuesModule } from "../queues/queues.module";
 import { CrmModule } from "../crm/crm.module";
@@ -53,6 +54,7 @@ import { CrmModule } from "../crm/crm.module";
     RatesWorkerService,
     RenderHtmlService,
     ChannelTemplatesService,
+    OpenNexoWidgetService,
     DailyDigestService,
     EmployeeAuthService,
     BuklySyncService,

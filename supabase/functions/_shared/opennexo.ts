@@ -2,6 +2,45 @@
 
 export const OPENNEXO_DEFAULT_BASE_URL = "https://chat.agentslabs.cloud";
 
+export function normalizeOpenNexoPublicBaseUrl(raw: string | null | undefined): string {
+  let url = String(raw || OPENNEXO_DEFAULT_BASE_URL).trim().replace(/\/$/, "");
+  if (!url) url = OPENNEXO_DEFAULT_BASE_URL;
+  try {
+    const parsed = new URL(url.includes("://") ? url : `https://${url}`);
+    if (parsed.hostname.toLowerCase() === "app.agentslabs.cloud") {
+      parsed.hostname = "chat.agentslabs.cloud";
+    }
+    return parsed.origin.replace(/\/$/, "");
+  } catch {
+    return OPENNEXO_DEFAULT_BASE_URL;
+  }
+}
+
+export async function fetchOpenNexoPublicWidgetSettings(
+  baseUrl: string,
+  websiteToken: string,
+): Promise<{ ok: true; settings: Record<string, unknown>; baseUrl: string } | { ok: false; error: string }> {
+  const base = normalizeOpenNexoPublicBaseUrl(baseUrl);
+  const token = websiteToken.trim();
+  if (!token) return { ok: false, error: "token ausente" };
+  try {
+    const res = await fetch(`${base}/api/v1/public/widget/${encodeURIComponent(token)}/settings`, {
+      headers: { Accept: "application/json" },
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+      const msg =
+        (typeof data.message === "string" && data.message) ||
+        (typeof data.error === "string" && data.error) ||
+        `HTTP ${res.status}`;
+      return { ok: false, error: msg };
+    }
+    return { ok: true, settings: data, baseUrl: base };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
 export type OpenNexoChannelConfig = {
   base_url?: string;
   api_token?: string;

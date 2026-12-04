@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildOpenNexoSendTemplateBody, mapOpenNexoTemplatesPayload } from "./opennexoApi";
+import {
+  buildOpenNexoSendTemplateBody,
+  mapOpenNexoTemplatesPayload,
+  normalizeOpenNexoPublicBaseUrl,
+} from "./opennexoApi";
 
 describe("mapOpenNexoTemplatesPayload", () => {
   it("mapeia lista data[] da API", () => {
@@ -18,6 +22,14 @@ describe("mapOpenNexoTemplatesPayload", () => {
     expect(rows[0].name).toBe("tpl-uuid");
     expect(rows[0].language).toBe("pt_BR");
     expect(rows[0].label).toBe("pedido_confirmado");
+  });
+});
+
+describe("normalizeOpenNexoPublicBaseUrl", () => {
+  it("converte app.agentslabs.cloud para chat.agentslabs.cloud", () => {
+    expect(normalizeOpenNexoPublicBaseUrl("https://app.agentslabs.cloud")).toBe(
+      "https://chat.agentslabs.cloud",
+    );
   });
 });
 

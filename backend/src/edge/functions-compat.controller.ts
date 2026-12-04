@@ -30,6 +30,7 @@ import { HealthCheckService } from "./health-check.service";
 import { RobotsService } from "./robots.service";
 import { SiteSettingsService } from "./site-settings.service";
 import { PlatformDomainsService } from "./platform-domains.service";
+import { OpenNexoWidgetService } from "./opennexo-widget.service";
 
 @Controller("functions/v1")
 export class FunctionsCompatController {
@@ -64,6 +65,7 @@ export class FunctionsCompatController {
     private readonly aiosellReservations: AiosellReservationsService,
     private readonly applyDynamicPricing: ApplyDynamicPricingRulesService,
     private readonly platformDomains: PlatformDomainsService,
+    private readonly opennexoWidget: OpenNexoWidgetService,
   ) {}
 
   @Get("health-check")
@@ -208,6 +210,11 @@ export class FunctionsCompatController {
   @Post("list-channel-templates")
   async templates(@Body() body: { establishment_id?: string }, @Res() res: Response) {
     await this.reply(res, () => this.channelTemplates.list(body?.establishment_id));
+  }
+
+  @Post("opennexo-widget-settings")
+  async openNexoWidgetSettings(@Body() body: unknown, @Res() res: Response) {
+    await this.reply(res, () => this.opennexoWidget.fetchSettings(body));
   }
 
   @Post("send-daily-digest")

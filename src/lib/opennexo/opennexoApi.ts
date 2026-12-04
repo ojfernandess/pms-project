@@ -2,6 +2,21 @@
 
 export const OPENNEXO_DEFAULT_BASE_URL = "https://chat.agentslabs.cloud";
 
+/** Widget público usa chat.agentslabs.cloud (app.* é legado Chatwoot). */
+export function normalizeOpenNexoPublicBaseUrl(raw: string | null | undefined): string {
+  let url = String(raw || OPENNEXO_DEFAULT_BASE_URL).trim().replace(/\/$/, "");
+  if (!url) url = OPENNEXO_DEFAULT_BASE_URL;
+  try {
+    const parsed = new URL(url.includes("://") ? url : `https://${url}`);
+    if (parsed.hostname.toLowerCase() === "app.agentslabs.cloud") {
+      parsed.hostname = "chat.agentslabs.cloud";
+    }
+    return parsed.origin.replace(/\/$/, "");
+  } catch {
+    return OPENNEXO_DEFAULT_BASE_URL;
+  }
+}
+
 export type OpenNexoTemplateRow = {
   id: string;
   name: string;
