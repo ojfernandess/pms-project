@@ -44,6 +44,7 @@ import { format, parseISO, startOfDay, isBefore, differenceInDays, isAfter } fro
 import { ptBR } from "date-fns/locale";
 import { Switch } from "@/components/ui/switch";
 import { ReservationPaymentModal } from "./ReservationPaymentModal";
+import { ReservationPaymentShareActions } from "./ReservationPaymentShareActions";
 import { CancelReservationDialog } from "./CancelReservationDialog";
 import { AddServiceFeeDialog } from "./AddServiceFeeDialog";
 import { useServiceFees } from "@/hooks/useServiceFees";
@@ -143,6 +144,8 @@ export const ReservationDialog = ({
   const { ratePlans } = useRateSystem();
   const { canDelete } = usePermissions();
   const queryClient = useQueryClient();
+  const [postCreateReservationId, setPostCreateReservationId] = useState<string | null>(null);
+  const viewReservationId = reservationId ?? postCreateReservationId ?? undefined;
   const [loading, setLoading] = useState(false);
   const [availableRooms, setAvailableRooms] = useState<any[]>([]);
   const [loadingRooms, setLoadingRooms] = useState(false);
@@ -167,7 +170,7 @@ export const ReservationDialog = ({
     removeServiceFee,
     isAdding: isAddingServiceFee,
     isUpdating: isUpdatingServiceFee,
-  } = useReservationServiceFees(reservationId);
+  } = useReservationServiceFees(viewReservationId);
   const [addServiceFeeDialogOpen, setAddServiceFeeDialogOpen] = useState(false);
   const [selectedServiceFee, setSelectedServiceFee] = useState<{ id: string; name: string; description?: string } | null>(null);
   const [editingServiceFee, setEditingServiceFee] = useState<{ id: string; amount: number; quantity: number; notes?: string } | null>(null);
@@ -814,9 +817,13 @@ export const ReservationDialog = ({
     }
   }, [open, reservationId, initialData]);
 
+  useEffect(() => {
+    if (!open) setPostCreateReservationId(null);
+  }, [open]);
+
   // Buscar reserva para edição
   useEffect(() => {
-    if (reservationId && open) {
+    if (viewReservationId && open) {
       // Ao abrir uma reserva existente, iniciar em modo de VISUALIZAÇÃO
       // A menos que initialEditMode seja true (quando vem de "Editar Responsável e Hóspede")
       setIsEditMode(initialEditMode || false);
@@ -830,7 +837,7 @@ export const ReservationDialog = ({
             guest:clients!guest_id(full_name, email, phone, document_number, document_type),
             rooms(id, room_number)
           `)
-          .eq("id", reservationId)
+          .eq("id", viewReservationId)
           .single();
 
         if (error) {
@@ -864,7 +871,7 @@ export const ReservationDialog = ({
           const { data: otaRow } = await supabase
             .from("ota_reservations")
             .select("ota_guest_email, ota_guest_phone")
-            .eq("reservation_id", reservationId)
+            .eq("reservation_id", viewReservationId)
             .maybeSingle();
 
           // Obter horários padrão do hotel se não houver horários específicos na reserva
@@ -898,7 +905,7 @@ export const ReservationDialog = ({
             data.checkin_date,
             data.checkout_date,
             resolvedRoomId,
-            reservationId || undefined
+            viewReservationId || undefined
           );
           
           // Armazenar dados completos da reserva para o modal de pagamento
@@ -1081,7 +1088,7 @@ export const ReservationDialog = ({
       };
 
       void fetchReservation();
-    } else if (!reservationId && open && !initialData) {
+    } else if (!viewReservationId && open && !initialData) {
       // Nova reserva: sempre em modo de EDIÇÃO
       setIsEditMode(true);
       setCurrentReservation(null);
@@ -1111,7 +1118,7 @@ export const ReservationDialog = ({
       setCalculatedTotal(0);
       setIsManualPrice(false); // Resetar flag ao limpar
     }
-  }, [reservationId, open, initialData, loadRoomsForReservation]);
+  }, [viewReservationId, open, initialData, loadRoomsForReservation, initialEditMode, hotelSettings, onOpenChange]);
 
   // Buscar quartos quando categoria/datas mudarem (ou ao editar com room_id já resolvido)
   useEffect(() => {
@@ -1120,7 +1127,7 @@ export const ReservationDialog = ({
       formData.checkin_date,
       formData.checkout_date,
       formData.room_id || "",
-      reservationId || undefined
+      viewReservationId || undefined
     );
   }, [
     formData.category_id,
@@ -1150,7 +1157,7 @@ export const ReservationDialog = ({
   // Calcular total quando necessário (com tarifário dinâmico)
   useEffect(() => {
     // Evitar cálculo se estiver editando uma reserva existente sem mudanças
-    if (reservationId && !isEditMode) {
+    if (viewReservationId && !isEditMode) {
       return;
     }
 
@@ -1265,7 +1272,7 @@ export const ReservationDialog = ({
   ]);
 
   useEffect(() => {
-    if (reservationId && !isEditMode) return;
+    if (viewReservationId && !isEditMode) return;
     if (isManualPrice) return;
 
     let cancelled = false;
@@ -1726,7 +1733,7 @@ export const ReservationDialog = ({
         }
       }
 
-      if (reservationId) {
+      if (viewReservationId) {
         // Ao atualizar, garantir que guest_id e guest_name sejam preservados
         // Se não foram definidos no reservationData, tentar manter os valores existentes
         // IMPORTANTE: Remover payment_status e paid_amount do reservationData para não sobrescrever valores originais
@@ -2309,7 +2316,7 @@ export const ReservationDialog = ({
         }
         
         await updateReservation({
-          id: reservationId,
+          id: viewReservationId,
           ...updateData,
         });
         
@@ -2371,6 +2378,14 @@ export const ReservationDialog = ({
         if (created?.id) {
           void persistCleaningFeeIfNeeded(created.id);
           void persistParkingIfNeeded(created);
+          if (createNewClient) {
+            queryClient.invalidateQueries({ queryKey: ["clients"] });
+          }
+          onSuccess();
+          setPostCreateReservationId(created.id);
+          setIsEditMode(false);
+          toast.success("Reserva criada. Envie ou copie o link de pagamento abaixo, se necessário.");
+          return;
         }
       }
 
@@ -2488,17 +2503,17 @@ export const ReservationDialog = ({
 
   // Função para abrir modal de cancelamento
   const handleCancelReservation = () => {
-    if (!reservationId) return;
+    if (!viewReservationId) return;
     setCancelDialogOpen(true);
   };
 
   // Função para confirmar cancelamento
   const handleConfirmCancel = async (reason: string, refundPayments: boolean) => {
-    if (!reservationId) return;
+    if (!viewReservationId) return;
 
     try {
       setLoading(true);
-      await cancelReservation({ id: reservationId, reason, refundPayments });
+      await cancelReservation({ id: viewReservationId, reason, refundPayments });
       onSuccess();
       onOpenChange(false);
       setCancelDialogOpen(false);
@@ -2516,7 +2531,7 @@ export const ReservationDialog = ({
         <DialogHeader>
           <DialogTitle className="flex items-center justify-between">
             <span>
-              {reservationId 
+              {viewReservationId 
                 ? (isEditMode ? "Editar Responsável" : "Detalhes da Reserva")
                 : reservationAction === "blocked"
                 ? "Bloquear Quarto"
@@ -2525,7 +2540,7 @@ export const ReservationDialog = ({
                 : "Nova Reserva"}
             </span>
             {/* Ícone de Cancelar Reserva - só aparece em modo de visualização e se não estiver cancelada/checkedout */}
-            {reservationId && !isEditMode && currentReservation && 
+            {viewReservationId && !isEditMode && currentReservation && 
              !["cancelled", "checkedout"].includes(currentReservation.status) && canDelete("reservations") && (
               <Button
                 type="button"
@@ -2542,7 +2557,7 @@ export const ReservationDialog = ({
             )}
           </DialogTitle>
           <DialogDescription>
-            {reservationId 
+            {viewReservationId 
               ? (isEditMode 
                   ? "Edite os dados do responsável financeiro e/ou hóspede." 
                   : "Visualize os detalhes da reserva.")
@@ -2551,7 +2566,7 @@ export const ReservationDialog = ({
         </DialogHeader>
         
         {/* Alerta de Reserva Cancelada */}
-        {reservationId && !isEditMode && currentReservation?.status === "cancelled" && (
+        {viewReservationId && !isEditMode && currentReservation?.status === "cancelled" && (
           <div className="bg-red-50 border-2 border-red-200 rounded-lg p-4 mb-4">
             <div className="flex items-start gap-3">
               <XCircle className="h-5 w-5 text-red-600 flex-shrink-0 mt-0.5" />
@@ -2592,9 +2607,9 @@ export const ReservationDialog = ({
             {/* Cliente - Oculto apenas para bloqueios */}
             {reservationAction !== "blocked" && (
               <div className="col-span-2">
-                <div className={`space-y-4 p-4 border rounded-lg ${reservationId && !isEditMode ? 'bg-slate-50' : 'bg-muted/50'} relative`}>
+                <div className={`space-y-4 p-4 border rounded-lg ${viewReservationId && !isEditMode ? 'bg-slate-50' : 'bg-muted/50'} relative`}>
                   {/* Ícone de Editar - só aparece em modo de visualização */}
-                  {reservationId && !isEditMode && (
+                  {viewReservationId && !isEditMode && (
                     <Button
                       type="button"
                       variant="ghost"
@@ -2899,7 +2914,7 @@ export const ReservationDialog = ({
                             required={hasFinancialResponsible}
                             disabled={reservationId ? (!isEditMode) : false}
                             className={
-                              reservationId && !isEditMode 
+                              viewReservationId && !isEditMode 
                                 ? "bg-slate-100" 
                                 : foundFinancialClientId ? "bg-green-50" : ""
                             }
@@ -2918,7 +2933,7 @@ export const ReservationDialog = ({
                             required={hasFinancialResponsible}
                             disabled={reservationId ? (!isEditMode) : false}
                             className={
-                              reservationId && !isEditMode 
+                              viewReservationId && !isEditMode 
                                 ? "bg-slate-100" 
                                 : foundFinancialClientId ? "bg-green-50" : ""
                             }
@@ -2936,7 +2951,7 @@ export const ReservationDialog = ({
                             required={hasFinancialResponsible}
                             disabled={reservationId ? (!isEditMode) : false}
                             className={
-                              reservationId && !isEditMode 
+                              viewReservationId && !isEditMode 
                                 ? "bg-slate-100" 
                                 : foundFinancialClientId ? "bg-green-50" : ""
                             }
@@ -2952,7 +2967,7 @@ export const ReservationDialog = ({
                             }}
                             disabled={reservationId ? (!isEditMode) : false}
                       >
-                        <SelectTrigger className={reservationId && !isEditMode ? "bg-slate-100" : ""}>
+                        <SelectTrigger className={viewReservationId && !isEditMode ? "bg-slate-100" : ""}>
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -2999,7 +3014,7 @@ export const ReservationDialog = ({
                             className={
                               foundFinancialClientId 
                                 ? "border-green-500 bg-green-50" 
-                                : (reservationId && !isEditMode ? "bg-slate-100" : "")
+                                : (viewReservationId && !isEditMode ? "bg-slate-100" : "")
                             }
                       />
                           {foundFinancialClientId && (
@@ -3047,7 +3062,7 @@ export const ReservationDialog = ({
                         }}
                         className="h-10 w-10 rounded-full border-2 border-slate-300 hover:border-blue-500 hover:bg-blue-50 shadow-sm"
                         title="Trocar dados entre Responsável Financeiro e Hóspede"
-                        disabled={reservationId && !isEditMode}
+                        disabled={viewReservationId && !isEditMode}
                       >
                         <ArrowLeftRight className="h-5 w-5 text-slate-600" />
                       </Button>
@@ -3088,7 +3103,7 @@ export const ReservationDialog = ({
                   required
                           disabled={reservationId ? (!isEditMode) : (!hasFinancialResponsible && foundGuestClientId !== null)}
                           className={
-                            reservationId && !isEditMode 
+                            viewReservationId && !isEditMode 
                               ? "bg-slate-100" 
                               : (foundGuestClientId && hasFinancialResponsible) ? "bg-green-50" : ""
                           }
@@ -3110,7 +3125,7 @@ export const ReservationDialog = ({
                           placeholder="email@exemplo.com"
                           disabled={reservationId ? (!isEditMode) : (!hasFinancialResponsible && foundGuestClientId !== null)}
                           className={
-                            reservationId && !isEditMode 
+                            viewReservationId && !isEditMode 
                               ? "bg-slate-100" 
                               : (foundGuestClientId && hasFinancialResponsible) ? "bg-green-50" : ""
                           }
@@ -3131,7 +3146,7 @@ export const ReservationDialog = ({
                           placeholder="(00) 00000-0000"
                           disabled={reservationId ? (!isEditMode) : (!hasFinancialResponsible && foundGuestClientId !== null)}
                           className={
-                            reservationId && !isEditMode 
+                            viewReservationId && !isEditMode 
                               ? "bg-slate-100" 
                               : (foundGuestClientId && hasFinancialResponsible) ? "bg-green-50" : ""
                           }
@@ -3151,7 +3166,7 @@ export const ReservationDialog = ({
                           }}
                           disabled={reservationId ? (!isEditMode) : (hasFinancialResponsible ? false : foundGuestClientId !== null)}
                 >
-                  <SelectTrigger className={reservationId && !isEditMode ? "bg-slate-100" : ""}>
+                  <SelectTrigger className={viewReservationId && !isEditMode ? "bg-slate-100" : ""}>
                             <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3208,7 +3223,7 @@ export const ReservationDialog = ({
                           className={
                             foundGuestClientId 
                               ? "border-green-500 bg-green-50" 
-                              : (reservationId && !isEditMode ? "bg-slate-100" : "")
+                              : (viewReservationId && !isEditMode ? "bg-slate-100" : "")
                           }
                         />
                         {foundGuestClientId && (
@@ -3453,7 +3468,7 @@ export const ReservationDialog = ({
                             }}
                             className="h-10 w-10 rounded-full border-2 border-slate-300 hover:border-blue-500 hover:bg-blue-50 shadow-sm"
                             title="Trocar dados entre Responsável Financeiro e Hóspede"
-                            disabled={reservationId && !isEditMode}
+                            disabled={viewReservationId && !isEditMode}
                           >
                             <ArrowLeftRight className="h-5 w-5 text-slate-600" />
                           </Button>
@@ -3494,8 +3509,8 @@ export const ReservationDialog = ({
                                 value={clientData.email}
                                 onChange={(e) => setClientData({ ...clientData, email: e.target.value })}
                                 placeholder="email@exemplo.com"
-                                disabled={reservationId && !isEditMode}
-                                className={reservationId && !isEditMode ? "bg-slate-100" : ""}
+                                disabled={viewReservationId && !isEditMode}
+                                className={viewReservationId && !isEditMode ? "bg-slate-100" : ""}
                               />
                           </div>
                           <div>
@@ -3505,8 +3520,8 @@ export const ReservationDialog = ({
                                 value={clientData.phone}
                                 onChange={(e) => setClientData({ ...clientData, phone: e.target.value })}
                                 placeholder="(00) 00000-0000"
-                                disabled={reservationId && !isEditMode}
-                                className={reservationId && !isEditMode ? "bg-slate-100" : ""}
+                                disabled={viewReservationId && !isEditMode}
+                                className={viewReservationId && !isEditMode ? "bg-slate-100" : ""}
                               />
                           </div>
                           <div>
@@ -3528,7 +3543,7 @@ export const ReservationDialog = ({
                                 className="bg-slate-100"
                                 title="Documento do hóspede (não editável)"
                               />
-                              {(!reservationId || isEditMode) && (
+                              {(!viewReservationId || isEditMode) && (
                                 <p className="text-xs text-slate-500 mt-1">Documento informado na busca</p>
                               )}
                           </div>
@@ -3624,7 +3639,7 @@ export const ReservationDialog = ({
                 }
                 min={new Date().toISOString().split("T")[0]}
                 required
-                disabled={!!(initialData?.checkin_date && !reservationId) || (reservationId && !isEditMode)}
+                disabled={!!(initialData?.checkin_date && !reservationId) || (viewReservationId && !isEditMode)}
               />
             </div>
 
@@ -3638,7 +3653,7 @@ export const ReservationDialog = ({
                 onChange={(e) =>
                   setFormData({ ...formData, checkin_time: e.target.value })
                 }
-                disabled={reservationId && !isEditMode}
+                disabled={viewReservationId && !isEditMode}
               />
             </div>
 
@@ -3663,7 +3678,7 @@ export const ReservationDialog = ({
                     : new Date().toISOString().split("T")[0]
                 }
                 required
-                disabled={!!(initialData?.checkout_date && !reservationId) || (reservationId && !isEditMode)}
+                disabled={!!(initialData?.checkout_date && !reservationId) || (viewReservationId && !isEditMode)}
               />
             </div>
 
@@ -3677,7 +3692,7 @@ export const ReservationDialog = ({
                 onChange={(e) =>
                   setFormData({ ...formData, checkout_time: e.target.value })
                 }
-                disabled={reservationId && !isEditMode}
+                disabled={viewReservationId && !isEditMode}
               />
             </div>
 
@@ -3946,7 +3961,7 @@ export const ReservationDialog = ({
             )}
 
             {/* Taxas / Consumo - apenas para reservas existentes */}
-            {reservationId && !isEditMode && (
+            {viewReservationId && !isEditMode && (
               <div className="col-span-2">
                 <Label className="text-base font-semibold mb-3 block">Taxas / Consumo</Label>
                 <div className="space-y-2 border rounded-lg p-4 bg-slate-50">
@@ -4047,38 +4062,55 @@ export const ReservationDialog = ({
                 }
                 rows={3}
                 placeholder={reservationAction === "blocked" ? "Observações adicionais sobre o bloqueio" : "Observações sobre a reserva"}
-                disabled={reservationId && !isEditMode}
+                disabled={viewReservationId && !isEditMode}
               />
             </div>
           </div>
 
           {/* Resumo de Valores - apenas para reservas existentes */}
-          {reservationId && !isEditMode && currentReservation && (
-            <div className="grid grid-cols-3 gap-4 p-4 border-t bg-slate-50 rounded-lg">
-              <div>
-                <div className="text-sm text-muted-foreground mb-1">Valor Total</div>
-                <div className="text-lg font-bold text-blue-600">
-                  {formatCurrency(totalWithFees)}
+          {viewReservationId && !isEditMode && currentReservation && (
+            <div className="space-y-4 border-t pt-4">
+              <div className="grid grid-cols-3 gap-4 p-4 bg-slate-50 rounded-lg">
+                <div>
+                  <div className="text-sm text-muted-foreground mb-1">Valor Total</div>
+                  <div className="text-lg font-bold text-blue-600">
+                    {formatCurrency(totalWithFees)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-sm text-muted-foreground mb-1">Valor Pago</div>
+                  <div className="text-lg font-bold text-orange-600">
+                    {formatCurrency(currentReservation.paid_amount || 0)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-sm text-muted-foreground mb-1">Valor Restante</div>
+                  <div className="text-lg font-bold text-red-600">
+                    {formatCurrency(Math.max(0, totalWithFees - (currentReservation.paid_amount || 0)))}
+                  </div>
                 </div>
               </div>
-              <div>
-                <div className="text-sm text-muted-foreground mb-1">Valor Pago</div>
-                <div className="text-lg font-bold text-orange-600">
-                  {formatCurrency(currentReservation.paid_amount || 0)}
-                </div>
-              </div>
-              <div>
-                <div className="text-sm text-muted-foreground mb-1">Valor Restante</div>
-                <div className="text-lg font-bold text-red-600">
-                  {formatCurrency(Math.max(0, totalWithFees - (currentReservation.paid_amount || 0)))}
-                </div>
-              </div>
+              <ReservationPaymentShareActions
+                reservationId={viewReservationId}
+                establishmentId={String(currentReservation.establishment_id || getSelectedEstablishmentId() || "")}
+                totalAmount={totalWithFees}
+                paidAmount={Number(currentReservation.paid_amount || 0)}
+                reservationStatus={currentReservation.status}
+                reservationCode={currentReservation.reservation_code}
+                guestPhone={
+                  currentReservation.guest?.phone ||
+                  currentReservation.financial_responsible?.phone ||
+                  guestData.phone ||
+                  financialResponsibleData.phone ||
+                  null
+                }
+              />
             </div>
           )}
 
           <div className="flex justify-between gap-2">
             {/* Botão Lançar Pagamento - apenas para reservas existentes */}
-            {reservationId && currentReservation && (
+            {viewReservationId && currentReservation && (
             <Button
               type="button"
               variant="outline"
@@ -4097,7 +4129,7 @@ export const ReservationDialog = ({
               type="button"
               variant="outline"
               onClick={() => {
-                if (reservationId && isEditMode) {
+                if (viewReservationId && isEditMode) {
                   // Se estava editando, voltar para visualização
                   setIsEditMode(false);
                 } else {
@@ -4106,11 +4138,11 @@ export const ReservationDialog = ({
                 }
               }}
             >
-              {reservationId && isEditMode ? "Cancelar Edição" : "Fechar"}
+              {viewReservationId && isEditMode ? "Cancelar Edição" : "Fechar"}
             </Button>
             
             {/* Botão submit só aparece em modo de edição ou nova reserva */}
-            {(!reservationId || isEditMode) && (
+            {(!viewReservationId || isEditMode) && (
             <Button
               type="submit"
               disabled={loading || isCreating || isUpdating}
@@ -4120,7 +4152,7 @@ export const ReservationDialog = ({
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" />
                   Salvando...
                 </>
-              ) : reservationId ? (
+              ) : viewReservationId ? (
                   "Salvar Alterações"
               ) : (
                 "Criar Reserva"
@@ -4132,13 +4164,13 @@ export const ReservationDialog = ({
         </form>
 
       {/* Modal de Cancelamento */}
-      {reservationId && (
+      {viewReservationId && (
         <CancelReservationDialog
           open={cancelDialogOpen}
           onOpenChange={(open) => {
             setCancelDialogOpen(open);
           }}
-          reservationId={reservationId}
+          reservationId={viewReservationId}
           reservationCode={currentReservation?.reservation_code}
           paidAmount={currentReservation?.paid_amount || 0}
           hasPayments={(currentReservation?.paid_amount || 0) > 0}
@@ -4147,7 +4179,7 @@ export const ReservationDialog = ({
       )}
 
       {/* Modal de Adicionar/Editar Taxa */}
-      {selectedServiceFee && reservationId && (
+      {selectedServiceFee && viewReservationId && (
         <AddServiceFeeDialog
           open={addServiceFeeDialogOpen}
           onOpenChange={(open) => {
@@ -4159,7 +4191,7 @@ export const ReservationDialog = ({
             }
           }}
           serviceFee={selectedServiceFee}
-          reservationId={reservationId}
+          reservationId={viewReservationId}
           existingFee={editingServiceFee || undefined}
           suggestedAmount={serviceFeeSuggest?.amount}
           suggestedQuantity={serviceFeeSuggest?.quantity}
@@ -4320,7 +4352,7 @@ export const ReservationDialog = ({
       onSuccess={() => {
         queryClient.invalidateQueries({ queryKey: ["reservations"] });
         onSuccess();
-        if (reservationId) {
+        if (viewReservationId) {
           supabase
             .from("reservations")
             .select(`

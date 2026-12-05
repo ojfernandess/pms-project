@@ -71,6 +71,7 @@ import { displayServiceFeeName, filterServiceFeesForReservation } from "@/lib/se
 import { useReservationServiceFees } from "@/hooks/useReservationServiceFees";
 import { AddServiceFeeDialog } from "@/components/reservations/AddServiceFeeDialog";
 import { ReservationPaymentModal } from "@/components/reservations/ReservationPaymentModal";
+import { ReservationPaymentShareActions } from "@/components/reservations/ReservationPaymentShareActions";
 import { CancelReservationDialog } from "@/components/reservations/CancelReservationDialog";
 import { ReservationDialog } from "@/components/reservations/ReservationDialog";
 import { useReservations } from "@/hooks/useReservations";
@@ -3182,6 +3183,22 @@ const ReservationDetails = () => {
               </div>
             </div>
             )}
+
+            {!isParkingLodgingLinked && reservation?.id && reservation.establishment_id && (
+              <ReservationPaymentShareActions
+                reservationId={reservation.id}
+                establishmentId={reservation.establishment_id}
+                totalAmount={totalWithFees}
+                paidAmount={Number(reservation.paid_amount || 0)}
+                reservationStatus={reservation.status}
+                reservationCode={reservation.reservation_code}
+                guestPhone={
+                  reservation.guest?.phone ||
+                  reservation.financial_responsible?.phone ||
+                  null
+                }
+              />
+            )}
             
             {/* Cupom de Desconto Aplicado */}
             {!isParkingLodgingLinked &&
@@ -3331,6 +3348,20 @@ const ReservationDetails = () => {
                 Pagamentos do estacionamento são lançados na reserva de hospedagem vinculada. Use o link no cartão de
                 estacionamento no passo Informações.
               </p>
+            ) : reservation?.id && reservation.establishment_id ? (
+              <ReservationPaymentShareActions
+                reservationId={reservation.id}
+                establishmentId={reservation.establishment_id}
+                totalAmount={totalWithFees}
+                paidAmount={Number(reservation.paid_amount || 0)}
+                reservationStatus={reservation.status}
+                reservationCode={reservation.reservation_code}
+                guestPhone={
+                  reservation.guest?.phone ||
+                  reservation.financial_responsible?.phone ||
+                  null
+                }
+              />
             ) : null}
             {/* Lista de pagamentos */}
             {!isParkingLodgingLinked && payments && payments.length > 0 ? (
