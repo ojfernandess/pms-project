@@ -20,6 +20,7 @@ import { isFeatureEnabledForEstablishment } from "@/lib/featureAccess";
 import {
   isCheckinChargeActiveForEstablishment,
   resolveReservationPaymentLink,
+  resolveReservationWebCheckinLink,
   sendReservationCheckinCharge,
   type CheckinChargeIntent,
 } from "@/lib/reservationPaymentShare";
@@ -82,16 +83,21 @@ export function ReservationPaymentShareActions({
     const key = context === "billing" ? "copy-billing" : "copy-reminder";
     setLoadingAction(key);
     try {
-      if (context === "billing" && !isStripeEnabled) {
-        toast.error("Copiar link requer Stripe ativo no estabelecimento.");
+      if (context === "reminder") {
+        const link = await resolveReservationWebCheckinLink(reservationId, establishmentId);
+        await navigator.clipboard.writeText(link);
+        toast.success("Link de web check-in copiado.");
+        return;
+      }
+      if (!isStripeEnabled) {
+        toast.error("Copiar link de pagamento requer Stripe ativo no estabelecimento.");
         return;
       }
       const link = await resolveReservationPaymentLink({
         reservationId,
         establishmentId,
         pendingAmount,
-        stripeEnabled: isStripeEnabled,
-        preferExistingCheckinLink: context === "reminder",
+        stripeEnabled: true,
         description: reservationCode
           ? `Pagamento reserva ${reservationCode}`
           : `Pagamento da reserva`,
@@ -179,7 +185,7 @@ export function ReservationPaymentShareActions({
                 ) : (
                   <Copy className="h-4 w-4" />
                 )}
-                Copiar link
+                Copiar link de pagamento
               </Button>
             )}
             {checkinChargeReady && (
@@ -196,7 +202,7 @@ export function ReservationPaymentShareActions({
                 ) : (
                   <MessageCircle className="h-4 w-4" />
                 )}
-                Enviar no WhatsApp
+                Enviar cobrança no WhatsApp
               </Button>
             )}
           </div>
@@ -206,6 +212,9 @@ export function ReservationPaymentShareActions({
       {checkinChargeReady && (
         <div className="space-y-2 border-t border-slate-200 pt-3">
           <p className="text-xs font-medium text-slate-600">Lembrete de check-in</p>
+          <p className="text-[11px] text-slate-500">
+            O WhatsApp usa o template configurado (check-in e pagamento). Copiar abaixo traz só o link de web check-in.
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
@@ -220,7 +229,7 @@ export function ReservationPaymentShareActions({
               ) : (
                 <Copy className="h-4 w-4" />
               )}
-              Copiar link
+              Copiar link de check-in
             </Button>
             <Button
               type="button"

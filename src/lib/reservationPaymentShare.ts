@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 import { invokePmsFunction } from "@/lib/pmsApi";
 import { generatePaymentLink } from "@/lib/stripePaymentLink";
+import { buildWebCheckinLocatorUrl } from "@/lib/webCheckinPublicUrl";
 
 const SITE_SETTINGS_ID = "00000000-0000-0000-0000-000000000001";
 
@@ -8,12 +9,24 @@ export type CheckinChargeIntent =
   | "checkin_reminder"
   | "payment_pending";
 
-async function resolvePmsBaseUrl(): Promise<string> {
+function generateWebCheckinToken(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID().replace(/-/g, "");
+  }
+  return `${Date.now()}${Math.random().toString(16).slice(2)}`;
+}
+
+async function loadUrlSiteSettings() {
   const { data } = await supabase
     .from("site_settings")
-    .select("pms_base_url")
+    .select("pms_base_url, web_checkin_public_base_url")
     .eq("id", SITE_SETTINGS_ID)
     .maybeSingle();
+  return data;
+}
+
+async function resolvePmsBaseUrl(): Promise<string> {
+  const data = await loadUrlSiteSettings();
   const base = String(data?.pms_base_url || (typeof window !== "undefined" ? window.location.origin : "") || "")
     .replace(/\/$/, "");
   return base || "https://localhost";
@@ -34,18 +47,78 @@ export async function getExistingCheckinChargePaymentLink(reservationId: string)
   return `${base}/payment/checkin/${token}`;
 }
 
+/** Link de web check-in (mesma variável {{web_checkin_link}} do lembrete em Mensagens & Cobranças). */
+export async function resolveReservationWebCheckinLink(
+  reservationId: string,
+  establishmentId?: string,
+): Promise<string> {
+  const { data: webRow } = await supabase
+    .from("web_checkin")
+    .select("locator")
+    .eq("reservation_id", reservationId)
+    .maybeSingle();
+
+  let locator = String(webRow?.locator || "").trim();
+
+  if (!locator) {
+    const { data: charge } = await supabase
+      .from("checkin_charges")
+      .select("checkin_link_locator")
+      .eq("reservation_id", reservationId)
+      .maybeSingle();
+    locator = String(charge?.checkin_link_locator || "").trim();
+  }
+
+  const { data: reservation, error: reservationError } = await supabase
+    .from("reservations")
+    .select("reservation_code, checkout_date, establishment_id")
+    .eq("id", reservationId)
+    .single();
+
+  if (reservationError || !reservation) {
+    throw new Error("Reserva não encontrada");
+  }
+
+  if (!locator) {
+    const code = String(reservation.reservation_code || "").trim() || `WC-${reservationId.slice(0, 8)}`;
+    locator = code;
+    const estId = String(establishmentId || reservation.establishment_id || "").trim();
+    if (estId) {
+      const checkoutDate = reservation.checkout_date ? new Date(String(reservation.checkout_date)) : null;
+      const expiresAt = new Date();
+      expiresAt.setDate(expiresAt.getDate() + 30);
+      if (checkoutDate && checkoutDate > expiresAt) expiresAt.setTime(checkoutDate.getTime());
+      const { error: insertError } = await supabase.from("web_checkin").insert({
+        reservation_id: reservationId,
+        establishment_id: estId,
+        token: generateWebCheckinToken(),
+        locator: code,
+        status: "pending",
+        expires_at: expiresAt.toISOString(),
+      });
+      if (insertError && !/duplicate|unique|23505/i.test(insertError.message)) {
+        console.warn("web_checkin insert:", insertError.message);
+      }
+    }
+  }
+
+  const settings = await loadUrlSiteSettings();
+  const url = buildWebCheckinLocatorUrl(
+    locator,
+    settings,
+    typeof window !== "undefined" ? window.location.origin : undefined,
+  );
+  if (!url) throw new Error("Não foi possível montar o link de web check-in.");
+  return url;
+}
+
 export async function resolveReservationPaymentLink(input: {
   reservationId: string;
   establishmentId?: string;
   pendingAmount: number;
   stripeEnabled: boolean;
   description?: string;
-  preferExistingCheckinLink?: boolean;
 }): Promise<string> {
-  if (input.preferExistingCheckinLink) {
-    const existing = await getExistingCheckinChargePaymentLink(input.reservationId);
-    if (existing) return existing;
-  }
   if (input.stripeEnabled) {
     if (input.pendingAmount <= 0) throw new Error("Não há valor pendente para gerar link de pagamento.");
     return generatePaymentLink(
