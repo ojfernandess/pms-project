@@ -8,13 +8,9 @@ import { getSelectedEstablishmentId } from "@/lib/establishmentUtils";
 export const generatePaymentLink = async (
   reservationId: string,
   amount: number,
-  description?: string
+  description?: string,
+  establishmentIdOverride?: string,
 ): Promise<string> => {
-  const establishmentId = getSelectedEstablishmentId();
-  if (!establishmentId) {
-    throw new Error("Establishment ID não encontrado");
-  }
-
   // Buscar dados da reserva
   const { data: reservation, error: reservationError } = await supabase
     .from("reservations")
@@ -24,6 +20,16 @@ export const generatePaymentLink = async (
 
   if (reservationError || !reservation) {
     throw new Error("Reserva não encontrada");
+  }
+
+  const establishmentId =
+    String(establishmentIdOverride || "").trim() ||
+    (reservation.establishment_id ? String(reservation.establishment_id) : "") ||
+    getSelectedEstablishmentId() ||
+    "";
+
+  if (!establishmentId) {
+    throw new Error("Establishment ID não encontrado");
   }
 
   // Criar Payment Intent

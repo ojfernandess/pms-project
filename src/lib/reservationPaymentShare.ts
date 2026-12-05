@@ -36,16 +36,23 @@ export async function getExistingCheckinChargePaymentLink(reservationId: string)
 
 export async function resolveReservationPaymentLink(input: {
   reservationId: string;
+  establishmentId?: string;
   pendingAmount: number;
   stripeEnabled: boolean;
   description?: string;
+  preferExistingCheckinLink?: boolean;
 }): Promise<string> {
+  if (input.preferExistingCheckinLink) {
+    const existing = await getExistingCheckinChargePaymentLink(input.reservationId);
+    if (existing) return existing;
+  }
   if (input.stripeEnabled) {
     if (input.pendingAmount <= 0) throw new Error("Não há valor pendente para gerar link de pagamento.");
     return generatePaymentLink(
       input.reservationId,
       input.pendingAmount,
       input.description || "Pagamento da reserva",
+      input.establishmentId,
     );
   }
   const existing = await getExistingCheckinChargePaymentLink(input.reservationId);

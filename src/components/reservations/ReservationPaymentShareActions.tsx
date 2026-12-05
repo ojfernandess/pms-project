@@ -88,8 +88,10 @@ export function ReservationPaymentShareActions({
       }
       const link = await resolveReservationPaymentLink({
         reservationId,
+        establishmentId,
         pendingAmount,
         stripeEnabled: isStripeEnabled,
+        preferExistingCheckinLink: context === "reminder",
         description: reservationCode
           ? `Pagamento reserva ${reservationCode}`
           : `Pagamento da reserva`,
