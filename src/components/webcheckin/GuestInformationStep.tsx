@@ -129,9 +129,19 @@ export function GuestInformationStep({
   const [children, setChildren] = useState(reservation?.children || 0);
   const [loadingCep, setLoadingCep] = useState<{ [key: number]: boolean }>({});
 
+  const reservationParty = useMemo(
+    () => resolveReservationGuestParty(reservation),
+    [reservation?.adults, reservation?.children],
+  );
+
   const maxRegisterableGuests = useMemo(
-    () => getReservationGuestRegistrationLimit(adults, children, maxCapacity),
-    [adults, children, maxCapacity],
+    () =>
+      getReservationGuestRegistrationLimit(
+        reservationParty.adults,
+        reservationParty.children,
+        maxCapacity,
+      ),
+    [reservationParty, maxCapacity],
   );
 
   useEffect(() => {

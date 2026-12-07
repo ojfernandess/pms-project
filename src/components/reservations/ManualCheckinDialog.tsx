@@ -238,9 +238,19 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
   const [adults, setAdults] = useState(reservation?.adults || 1);
   const [children, setChildren] = useState(reservation?.children || 0);
 
+  const reservationParty = useMemo(
+    () => resolveReservationGuestParty(reservation),
+    [reservation?.adults, reservation?.children],
+  );
+
   const maxRegisterableGuests = useMemo(
-    () => getReservationGuestRegistrationLimit(adults, children, maxCapacity),
-    [adults, children, maxCapacity],
+    () =>
+      getReservationGuestRegistrationLimit(
+        reservationParty.adults,
+        reservationParty.children,
+        maxCapacity,
+      ),
+    [reservationParty, maxCapacity],
   );
 
   const checkinSessionReservationId = useRef<string | null>(null);
