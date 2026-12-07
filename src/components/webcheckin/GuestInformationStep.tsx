@@ -19,7 +19,10 @@ import {
 import { FNRH_PAISES } from "@/lib/fnrh/geoOptions";
 import { FnrhSuggestInput } from "@/components/fnrh/FnrhSuggestInput";
 import { useIbgeMunicipios } from "@/hooks/useIbgeMunicipios";
-import { getReservationGuestRegistrationLimit } from "@/lib/reservationUtils";
+import {
+  getReservationGuestRegistrationLimit,
+  resolveReservationGuestParty,
+} from "@/lib/reservationUtils";
 
 function useFnrhGuestFormVisibility(
   establishmentId: string | null | undefined,
@@ -214,9 +217,10 @@ export function GuestInformationStep({
   }, [webCheckin?.guest_data?.guests, webCheckin?.guests, data?.guests]);
 
   useEffect(() => {
-    // Ajustar número de hóspedes baseado na reserva, respeitando a capacidade máxima
-    const totalGuests = (adults || 1) + (children || 0);
-    const maxAllowed = maxCapacity !== null ? Math.min(totalGuests, maxCapacity) : totalGuests;
+    const party = resolveReservationGuestParty(reservation);
+    const maxAllowed = getReservationGuestRegistrationLimit(party.adults, party.children, maxCapacity);
+    if (party.adults !== adults) setAdults(party.adults);
+    if (party.children !== children) setChildren(party.children);
     
     // Sempre garantir que não exceda o total previsto na reserva
     if (guests.length > maxAllowed) {
@@ -261,7 +265,7 @@ export function GuestInformationStep({
     } else if (guests.length > maxAllowed) {
       setGuests(prevGuests => prevGuests.slice(0, maxAllowed));
     }
-  }, [adults, children, maxCapacity]);
+  }, [adults, children, maxCapacity, reservation?.adults, reservation?.children]);
 
   // Função para formatar CEP
   const formatCEP = (value: string) => {

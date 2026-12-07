@@ -1282,10 +1282,16 @@ const ReservationDetails = () => {
     };
   }, [reservation, payments, reservationServiceFees, activityLogs]);
 
-  // Calcular quantidade de hóspedes baseado no web check-in ou dados da reserva
+  // Calcular quantidade de hóspedes: reserva em andamento; após check-in concluído, preferir cadastro no web check-in
   const guestCount = useMemo(() => {
-    // Se houver web check-in com hóspedes cadastrados, usar essa contagem
-    if (reservation?.web_checkin?.guests && reservation.web_checkin.guests.length > 0) {
+    const webCheckinDone =
+      reservation?.web_checkin?.status === "completed" || reservation?.status === "checkedin";
+
+    if (
+      webCheckinDone &&
+      reservation?.web_checkin?.guests &&
+      reservation.web_checkin.guests.length > 0
+    ) {
       const totalGuests = reservation.web_checkin.guests.length;
       // Tentar identificar adultos e crianças baseado na data de nascimento
       const today = new Date();
@@ -1308,7 +1314,13 @@ const ReservationDetails = () => {
       children: reservation?.children || 0,
       fromWebCheckin: false,
     };
-  }, [reservation?.web_checkin?.guests, reservation?.adults, reservation?.children]);
+  }, [
+    reservation?.web_checkin?.guests,
+    reservation?.web_checkin?.status,
+    reservation?.status,
+    reservation?.adults,
+    reservation?.children,
+  ]);
 
   /** Menu «Ver check-in» com no-show/checkout/cancelar — só quando há fluxo de check-in visível no topo. */
   const showWebCheckinStatusMenu = useMemo(

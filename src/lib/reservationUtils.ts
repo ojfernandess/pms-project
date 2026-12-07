@@ -357,6 +357,16 @@ export const validateRoomCapacity = (
   return { valid: true };
 };
 
+/** Adultos/crianças informados na reserva (mínimo 1 adulto para formulários de check-in). */
+export function resolveReservationGuestParty(reservation?: {
+  adults?: number | null;
+  children?: number | null;
+} | null): { adults: number; children: number; total: number } {
+  const adults = Math.max(1, Number(reservation?.adults ?? 1));
+  const children = Math.max(0, Number(reservation?.children ?? 0));
+  return { adults, children, total: adults + children };
+}
+
 /** Hóspedes que podem ser cadastrados no check-in: total da reserva (adultos + crianças), limitado pela categoria. */
 export function getReservationGuestRegistrationLimit(
   adults: number | null | undefined,

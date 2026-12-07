@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,10 @@ import { toast } from "sonner";
 import { useReservations } from "@/hooks/useReservations";
 import { useFnrhSettings } from "@/hooks/useFnrhSettings";
 import { logActivity } from "@/lib/activityLogger";
-import { getReservationGuestRegistrationLimit } from "@/lib/reservationUtils";
+import {
+  getReservationGuestRegistrationLimit,
+  resolveReservationGuestParty,
+} from "@/lib/reservationUtils";
 import { shouldShowFnrhGuestFields } from "@/lib/fnrh/fnrhCategoryScope";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -240,11 +243,23 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
     [adults, children, maxCapacity],
   );
 
+  const checkinSessionReservationId = useRef<string | null>(null);
+
   // Inicializar dados quando o dialog abrir
   useEffect(() => {
     if (open && reservation) {
-      setAdults(reservation.adults ?? 1);
-      setChildren(reservation.children ?? 0);
+      const party = resolveReservationGuestParty(reservation);
+      setAdults(party.adults);
+      setChildren(party.children);
+
+      const isNewSession = checkinSessionReservationId.current !== reservation.id;
+      if (!isNewSession) {
+        checkExistingWebCheckin();
+        return;
+      }
+      checkinSessionReservationId.current = reservation.id;
+
+      const maxAllowed = getReservationGuestRegistrationLimit(party.adults, party.children, maxCapacity);
 
       // Só preencher dados da reserva se shouldFillReservationData for true
       if (shouldFillReservationData) {
@@ -276,10 +291,6 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
           ...DEFAULT_FNRH_GUEST_FIELDS,
         };
 
-        // Ajustar número de hóspedes baseado na reserva, respeitando a capacidade máxima
-        const totalGuests = (adults || 1) + (children || 0);
-        const maxAllowed = maxCapacity !== null ? Math.min(totalGuests, maxCapacity) : totalGuests;
-        
         const initialGuests = [initialGuest];
         if (maxAllowed > 1) {
           const additionalGuests = Array.from({ length: maxAllowed - 1 }, () => ({
@@ -311,9 +322,6 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
         setGuests(initialGuests);
       } else {
         // Se não deve preencher, criar hóspedes vazios
-        const totalGuests = (adults || 1) + (children || 0);
-        const maxAllowed = maxCapacity !== null ? Math.min(totalGuests, maxCapacity) : totalGuests;
-        
         const emptyGuests = Array.from({ length: maxAllowed }, (_, index) => ({
           name: "",
           email: "",
@@ -342,8 +350,9 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
       }
       
       // Verificar se já existe web check-in
-      checkExistingWebCheckin();
+      void checkExistingWebCheckin();
     } else {
+      checkinSessionReservationId.current = null;
       // Resetar quando fechar
       setCurrentStep(0);
       setAdults(reservation?.adults || 1);
@@ -399,9 +408,11 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
   // Ajustar número de hóspedes quando adults/children mudarem, respeitando capacidade máxima
   useEffect(() => {
     if (!open || !reservation) return;
-    
-    const totalGuests = (adults || 1) + (children || 0);
-    const maxAllowed = maxCapacity !== null ? Math.min(totalGuests, maxCapacity) : totalGuests;
+
+    const party = resolveReservationGuestParty(reservation);
+    const maxAllowed = getReservationGuestRegistrationLimit(party.adults, party.children, maxCapacity);
+    if (party.adults !== adults) setAdults(party.adults);
+    if (party.children !== children) setChildren(party.children);
     
   // Sempre garantir que não exceda o total previsto na reserva
     if (guests.length > maxAllowed) {
@@ -437,7 +448,7 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
     } else if (guests.length > maxAllowed) {
       setGuests(prevGuests => prevGuests.slice(0, maxAllowed));
     }
-  }, [adults, children, maxCapacity, open, reservation]);
+  }, [adults, children, maxCapacity, open, reservation?.id, reservation?.adults, reservation?.children]);
 
 
   const checkExistingWebCheckin = async () => {
@@ -1311,10 +1322,13 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
                           setShouldFillReservationData(false);
                           setSkipSearch(true);
                           setHasSearchedGuest(true);
-                          // Limpar dados dos hóspedes
-                          const totalGuests = (adults || 1) + (children || 0);
-                          const maxAllowed = maxCapacity !== null ? Math.min(totalGuests, maxCapacity) : totalGuests;
-                          
+                          const party = resolveReservationGuestParty(reservation);
+                          const maxAllowed = getReservationGuestRegistrationLimit(
+                            party.adults,
+                            party.children,
+                            maxCapacity,
+                          );
+
                           const emptyGuests = Array.from({ length: maxAllowed }, (_, index) => ({
                             name: "",
                             email: "",
