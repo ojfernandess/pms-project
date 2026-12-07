@@ -34,11 +34,7 @@ import { MaintenanceTicketDialog } from "@/components/maintenance/MaintenanceTic
 import PendingReservations from "@/pages/PendingReservations";
 import { formatCurrency, formatDate, formatReservationCreatedAt } from "@/lib/reservationUtils";
 import { format, parseISO, isValid, startOfMonth, endOfMonth } from "date-fns";
-import {
-  dateInRange,
-  enumerateStayNights,
-  isRevenueStatus,
-} from "@/lib/financial/operatingReportEngine";
+import { dateInRange, enumerateStayNights } from "@/lib/financial/operatingReportEngine";
 import { ptBR } from "date-fns/locale";
 import { usePermissions } from "@/hooks/usePermissions";
 import { MoreVertical } from "lucide-react";
@@ -157,9 +153,9 @@ const Reservations = () => {
     }
   }, [dialogOpen, selectedReservationId]);
 
-  // Estatísticas do mês calendário atual
-  // - Confirmadas: reservas com diária no mês (critério do faturamento / stay_nights)
-  // - Pendentes e Não pagas: mesma lógica de pagamento do mapa, limitadas ao mês
+  // Estatísticas do mês calendário atual (diária no mês) + lógica de pagamento do mapa
+  // - Confirmadas: valor base pago no período do mês
+  // - Pendentes / Não pagas: como antes, limitadas ao mês
   const stats = useMemo(() => {
     const now = new Date();
     const monthStart = format(startOfMonth(now), "yyyy-MM-dd");
@@ -178,14 +174,7 @@ const Reservations = () => {
     let checkinsToday = 0;
 
     reservations.forEach((r: any) => {
-      const inCurrentMonth = hasStayNightInCurrentMonth(r);
-
-      // Confirmadas: mesmo critério do faturamento (reservas com diária no mês)
-      if (inCurrentMonth && isRevenueStatus(r.status, r.cancelled_at ?? null)) {
-        confirmed++;
-      }
-
-      if (!inCurrentMonth) return;
+      if (!hasStayNightInCurrentMonth(r)) return;
 
       // Pular status especiais que não dependem de pagamento
       if (['blocked', 'cancelled', 'checkedin', 'checkedout', 'noshow', 'preregistration'].includes(r.status)) {
@@ -225,6 +214,7 @@ const Reservations = () => {
       }
       
       // Contar em cada categoria (somente mês atual)
+      if (isConfirmed) confirmed++;
       if (isPending) pending++;
       if (isUnpaid) unpaid++;
       
