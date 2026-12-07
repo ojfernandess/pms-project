@@ -33,7 +33,12 @@ import { CancelReservationDialog } from "@/components/reservations/CancelReserva
 import { MaintenanceTicketDialog } from "@/components/maintenance/MaintenanceTicketDialog";
 import PendingReservations from "@/pages/PendingReservations";
 import { formatCurrency, formatDate, formatReservationCreatedAt } from "@/lib/reservationUtils";
-import { format, parseISO, isValid } from "date-fns";
+import { format, parseISO, isValid, startOfMonth, endOfMonth } from "date-fns";
+import {
+  dateInRange,
+  enumerateStayNights,
+  isRevenueStatus,
+} from "@/lib/financial/operatingReportEngine";
 import { ptBR } from "date-fns/locale";
 import { usePermissions } from "@/hooks/usePermissions";
 import { MoreVertical } from "lucide-react";
@@ -152,11 +157,20 @@ const Reservations = () => {
     }
   }, [dialogOpen, selectedReservationId]);
 
-  // Estatísticas - usar mesma lógica do mapa de reservas
-  // IMPORTANTE: Uma reserva pode aparecer em múltiplas categorias
-  // - Confirmadas: reservas com valor base pago
-  // - Pendentes: reservas com taxas pendentes OU base não paga completamente
+  // Estatísticas do mês calendário atual
+  // - Confirmadas: reservas com diária no mês (critério do faturamento / stay_nights)
+  // - Pendentes e Não pagas: mesma lógica de pagamento do mapa, limitadas ao mês
   const stats = useMemo(() => {
+    const now = new Date();
+    const monthStart = format(startOfMonth(now), "yyyy-MM-dd");
+    const monthEnd = format(endOfMonth(now), "yyyy-MM-dd");
+
+    const hasStayNightInCurrentMonth = (r: { checkin_date?: string; checkout_date?: string }) => {
+      if (!r.checkin_date || !r.checkout_date) return false;
+      const nights = enumerateStayNights(r.checkin_date, r.checkout_date);
+      return nights.some((night) => dateInRange(night, monthStart, monthEnd));
+    };
+
     let confirmed = 0;
     let pending = 0;
     let unpaid = 0;
@@ -164,6 +178,15 @@ const Reservations = () => {
     let checkinsToday = 0;
 
     reservations.forEach((r: any) => {
+      const inCurrentMonth = hasStayNightInCurrentMonth(r);
+
+      // Confirmadas: mesmo critério do faturamento (reservas com diária no mês)
+      if (inCurrentMonth && isRevenueStatus(r.status, r.cancelled_at ?? null)) {
+        confirmed++;
+      }
+
+      if (!inCurrentMonth) return;
+
       // Pular status especiais que não dependem de pagamento
       if (['blocked', 'cancelled', 'checkedin', 'checkedout', 'noshow', 'preregistration'].includes(r.status)) {
         return;
@@ -201,8 +224,7 @@ const Reservations = () => {
         isPending = true;
       }
       
-      // Contar em cada categoria
-      if (isConfirmed) confirmed++;
+      // Contar em cada categoria (somente mês atual)
       if (isPending) pending++;
       if (isUnpaid) unpaid++;
       

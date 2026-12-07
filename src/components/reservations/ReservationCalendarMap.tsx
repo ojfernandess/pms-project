@@ -6,7 +6,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { format, addDays, eachDayOfInterval, parseISO, startOfDay, isSameDay, differenceInDays, isAfter, isBefore } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { CalendarIcon, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, GripVertical, X, Lock, User, Users, Wrench, LogIn, LogOut, DollarSign, CalendarDays, Tag } from "lucide-react";
+import { CalendarIcon, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, GripVertical, X, Lock, User, Users, CircleParking, Wrench, LogIn, LogOut, DollarSign, CalendarDays, Tag } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useEstablishmentReservationRealtime } from "@/hooks/useEstablishmentReservationRealtime";
 import { refreshReservationQueries } from "@/lib/reservationQuerySync";
@@ -4092,6 +4092,12 @@ export const ReservationCalendarMap = ({
                                   )}
                                   {reservation.status === "blocked" ? (
                                     <Lock className="h-3 w-3 shrink-0 text-white" />
+                                  ) : isParkingSpotMapReservation(reservation) ? (
+                                    <CircleParking
+                                      className="h-3 w-3 opacity-70 flex-shrink-0"
+                                      aria-hidden
+                                      title="Estacionamento"
+                                    />
                                   ) : (reservation.adults || 1) + (reservation.children || 0) >= 2 ? (
                                     <Users className="h-3 w-3 opacity-70 flex-shrink-0" aria-hidden title="2 ou mais hóspedes" />
                                   ) : (
@@ -4648,6 +4654,8 @@ export const ReservationCalendarMap = ({
                 <GripVertical className="h-3.5 w-3.5 sm:h-4 sm:w-4 opacity-50 flex-shrink-0" />
                 {draggedReservation.reservation.status === "blocked" ? (
                   <Lock className="h-3.5 w-3.5 opacity-70 flex-shrink-0" />
+                ) : isParkingSpotMapReservation(draggedReservation.reservation) ? (
+                  <CircleParking className="h-3.5 w-3.5 opacity-70 flex-shrink-0" aria-hidden title="Estacionamento" />
                 ) : (draggedReservation.reservation.adults || 1) + (draggedReservation.reservation.children || 0) >= 2 ? (
                   <Users className="h-3.5 w-3.5 opacity-70 flex-shrink-0" aria-hidden />
                 ) : (
