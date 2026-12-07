@@ -357,6 +357,17 @@ export const validateRoomCapacity = (
   return { valid: true };
 };
 
+/** Hóspedes que podem ser cadastrados no check-in: total da reserva (adultos + crianças), limitado pela categoria. */
+export function getReservationGuestRegistrationLimit(
+  adults: number | null | undefined,
+  children: number | null | undefined,
+  categoryMaxCapacity: number | null,
+): number {
+  const totalOnReservation = Math.max(1, (Number(adults) || 1) + (Number(children) || 0));
+  if (categoryMaxCapacity === null) return totalOnReservation;
+  return Math.min(totalOnReservation, categoryMaxCapacity);
+}
+
 /** Lançamento de estorno na lista de pagamentos da reserva. */
 export function isPaymentRefundRecord(payment: {
   amount?: number | null;

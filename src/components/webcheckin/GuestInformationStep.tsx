@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import {
 import { FNRH_PAISES } from "@/lib/fnrh/geoOptions";
 import { FnrhSuggestInput } from "@/components/fnrh/FnrhSuggestInput";
 import { useIbgeMunicipios } from "@/hooks/useIbgeMunicipios";
+import { getReservationGuestRegistrationLimit } from "@/lib/reservationUtils";
 
 function useFnrhGuestFormVisibility(
   establishmentId: string | null | undefined,
@@ -125,6 +126,16 @@ export function GuestInformationStep({
   const [children, setChildren] = useState(reservation?.children || 0);
   const [loadingCep, setLoadingCep] = useState<{ [key: number]: boolean }>({});
 
+  const maxRegisterableGuests = useMemo(
+    () => getReservationGuestRegistrationLimit(adults, children, maxCapacity),
+    [adults, children, maxCapacity],
+  );
+
+  useEffect(() => {
+    setAdults(reservation?.adults ?? 1);
+    setChildren(reservation?.children ?? 0);
+  }, [reservation?.adults, reservation?.children]);
+
   // Carregar dados salvos quando o componente montar ou quando webCheckin mudar
   useEffect(() => {
     // Flag para evitar resetar se já temos dados no estado
@@ -207,9 +218,9 @@ export function GuestInformationStep({
     const totalGuests = (adults || 1) + (children || 0);
     const maxAllowed = maxCapacity !== null ? Math.min(totalGuests, maxCapacity) : totalGuests;
     
-    // Sempre garantir que não exceda a capacidade máxima
-    if (maxCapacity !== null && guests.length > maxCapacity) {
-      setGuests(prevGuests => prevGuests.slice(0, maxCapacity));
+    // Sempre garantir que não exceda o total previsto na reserva
+    if (guests.length > maxAllowed) {
+      setGuests(prevGuests => prevGuests.slice(0, maxAllowed));
       return;
     }
     
@@ -444,17 +455,19 @@ export function GuestInformationStep({
   };
 
   const handleAddGuest = () => {
-    // Verificar capacidade máxima - validação rigorosa
-    if (maxCapacity !== null) {
-      if (guests.length >= maxCapacity) {
-        alert(`A capacidade máxima da categoria é de ${maxCapacity} hóspede(s). Não é possível adicionar mais hóspedes.`);
-        return;
-      }
-      // Garantir que não exceda mesmo após adicionar
-      if (guests.length + 1 > maxCapacity) {
-        alert(`A capacidade máxima da categoria é de ${maxCapacity} hóspede(s). Você já tem ${guests.length} hóspede(s) cadastrado(s).`);
-        return;
-      }
+    if (guests.length >= maxRegisterableGuests) {
+      alert(
+        maxRegisterableGuests <= 1
+          ? t("webCheckin.guests.reservationSingleGuestLimit", {
+              defaultValue:
+                "Esta reserva prevê apenas 1 hóspede. Entre em contato com o hotel para incluir acompanhantes na reserva.",
+            })
+          : t("webCheckin.guests.reservationGuestLimit", {
+              defaultValue: "Esta reserva prevê {count} hóspede(s). Não é possível cadastrar mais sem atualizar a reserva.",
+              count: maxRegisterableGuests,
+            }),
+      );
+      return;
     }
     
     setGuests([
@@ -738,17 +751,16 @@ export function GuestInformationStep({
     }
 
     // Validar capacidade máxima - validação rigorosa antes de salvar
-    if (maxCapacity !== null) {
-      if (guests.length > maxCapacity) {
-        alert(`A capacidade máxima da categoria é de ${maxCapacity} hóspede(s). Você tem ${guests.length} hóspede(s) cadastrado(s). Por favor, remova ${guests.length - maxCapacity} hóspede(s) para continuar.`);
-        // Forçar remoção dos hóspedes excedentes
-        setGuests(prevGuests => prevGuests.slice(0, maxCapacity));
-        return;
-      }
-      if (guests.length === 0) {
-        alert("É necessário cadastrar pelo menos um hóspede.");
-        return;
-      }
+    if (guests.length > maxRegisterableGuests) {
+      alert(
+        `Esta reserva prevê ${maxRegisterableGuests} hóspede(s). Remova ${guests.length - maxRegisterableGuests} cadastro(s) extra(s).`,
+      );
+      setGuests((prevGuests) => prevGuests.slice(0, maxRegisterableGuests));
+      return;
+    }
+    if (guests.length === 0) {
+      alert("É necessário cadastrar pelo menos um hóspede.");
+      return;
     }
 
     saveGuests.mutate(
@@ -1355,42 +1367,35 @@ export function GuestInformationStep({
       </div>
 
       <div className="space-y-2">
-        {maxCapacity !== null && (
-          <div className={`text-sm text-center p-3 rounded-lg ${
-            guests.length >= maxCapacity 
-              ? "bg-red-50 text-red-700 border border-red-200" 
-              : "bg-slate-50 text-slate-600 border border-slate-200"
-          }`}>
-            <div className="font-semibold mb-1">
+        <div className="text-sm text-center p-3 rounded-lg bg-slate-50 text-slate-600 border border-slate-200">
+          <div className="font-semibold mb-1">
+            Hóspedes previstos na reserva: {maxRegisterableGuests}
+          </div>
+          {maxCapacity !== null && maxCapacity > maxRegisterableGuests && (
+            <div className="text-xs text-slate-500 mb-1">
               {t("webCheckin.guests.capacity")} {maxCapacity} {t("webCheckin.guests.guests")}
+              {maxAdults !== null && maxChildren !== null && (
+                <> ({maxAdults} {t("webCheckin.guests.adults")} + {maxChildren} {t("webCheckin.guests.children")})</>
+              )}
             </div>
-            {maxAdults !== null && maxChildren !== null && (
-              <div className="text-xs text-slate-500 mb-1">
-                ({maxAdults} {t("webCheckin.guests.adults")} + {maxChildren} {t("webCheckin.guests.children")})
-              </div>
-            )}
-            <div className={`text-sm font-medium ${
-              guests.length >= maxCapacity ? "text-red-700" : "text-slate-700"
-            }`}>
-              {guests.length} {t("webCheckin.guests.of")} {maxCapacity} {t("webCheckin.guests.registered")}
-              {guests.length >= maxCapacity && ` - ${t("webCheckin.guests.limitReached")}`}
-            </div>
+          )}
+          <div className="text-sm font-medium text-slate-700">
+            {guests.length} {t("webCheckin.guests.of")} {maxRegisterableGuests} {t("webCheckin.guests.registered")}
           </div>
+        </div>
+        {maxRegisterableGuests > 1 && (
+          <Button
+            variant="outline"
+            onClick={handleAddGuest}
+            className="w-full"
+            disabled={guests.length >= maxRegisterableGuests}
+          >
+            <Plus className="h-4 w-4 mr-2" />
+            {guests.length >= maxRegisterableGuests
+              ? t("webCheckin.guests.addGuestLimit")
+              : t("webCheckin.guests.addGuest")}
+          </Button>
         )}
-        {maxCapacity === null && (
-          <div className="text-xs text-slate-500 text-center p-2 bg-yellow-50 border border-yellow-200 rounded">
-            {t("webCheckin.guests.capacityNotAvailable")}
-          </div>
-        )}
-        <Button 
-          variant="outline" 
-          onClick={handleAddGuest} 
-          className="w-full"
-          disabled={maxCapacity !== null && guests.length >= maxCapacity}
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          {maxCapacity !== null && guests.length >= maxCapacity ? t("webCheckin.guests.addGuestLimit") : t("webCheckin.guests.addGuest")}
-        </Button>
       </div>
 
       <div className="flex justify-between pt-4">

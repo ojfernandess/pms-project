@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { useReservations } from "@/hooks/useReservations";
 import { useFnrhSettings } from "@/hooks/useFnrhSettings";
 import { logActivity } from "@/lib/activityLogger";
+import { getReservationGuestRegistrationLimit } from "@/lib/reservationUtils";
 import { shouldShowFnrhGuestFields } from "@/lib/fnrh/fnrhCategoryScope";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -234,9 +235,17 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
   const [adults, setAdults] = useState(reservation?.adults || 1);
   const [children, setChildren] = useState(reservation?.children || 0);
 
+  const maxRegisterableGuests = useMemo(
+    () => getReservationGuestRegistrationLimit(adults, children, maxCapacity),
+    [adults, children, maxCapacity],
+  );
+
   // Inicializar dados quando o dialog abrir
   useEffect(() => {
     if (open && reservation) {
+      setAdults(reservation.adults ?? 1);
+      setChildren(reservation.children ?? 0);
+
       // Só preencher dados da reserva se shouldFillReservationData for true
       if (shouldFillReservationData) {
         // Preencher primeiro hóspede com dados da reserva
@@ -394,9 +403,9 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
     const totalGuests = (adults || 1) + (children || 0);
     const maxAllowed = maxCapacity !== null ? Math.min(totalGuests, maxCapacity) : totalGuests;
     
-    // Sempre garantir que não exceda a capacidade máxima
-    if (maxCapacity !== null && guests.length > maxCapacity) {
-      setGuests(prevGuests => prevGuests.slice(0, maxCapacity));
+  // Sempre garantir que não exceda o total previsto na reserva
+    if (guests.length > maxAllowed) {
+      setGuests(prevGuests => prevGuests.slice(0, maxAllowed));
       return;
     }
     
@@ -600,17 +609,13 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
   };
 
   const handleAddGuest = () => {
-    // Verificar capacidade máxima - validação rigorosa (mesma lógica do check-in web)
-    if (maxCapacity !== null) {
-      if (guests.length >= maxCapacity) {
-        toast.error(`A capacidade máxima da categoria é de ${maxCapacity} hóspede(s). Não é possível adicionar mais hóspedes.`);
-        return;
-      }
-      // Garantir que não exceda mesmo após adicionar
-      if (guests.length + 1 > maxCapacity) {
-        toast.error(`A capacidade máxima da categoria é de ${maxCapacity} hóspede(s). Você já tem ${guests.length} hóspede(s) cadastrado(s).`);
-        return;
-      }
+    if (guests.length >= maxRegisterableGuests) {
+      toast.error(
+        maxRegisterableGuests <= 1
+          ? "Esta reserva prevê apenas 1 hóspede. Atualize adultos/crianças na reserva para cadastrar acompanhantes."
+          : `Esta reserva prevê ${maxRegisterableGuests} hóspede(s). Atualize a reserva para cadastrar mais.`,
+      );
+      return;
     }
     
     setGuests([
@@ -1349,48 +1354,45 @@ export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualC
                 <>
               <div className="flex items-center justify-between">
                 <h3 className="text-lg font-semibold">Dados dos Hóspedes</h3>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleAddGuest}
-                  className="gap-2"
-                  disabled={maxCapacity !== null && guests.length >= maxCapacity}
-                >
-                  <Plus className="h-4 w-4" />
-                  Adicionar Hóspede
-                  {maxCapacity !== null && guests.length >= maxCapacity && " (Limite atingido)"}
-                </Button>
+                {maxRegisterableGuests > 1 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleAddGuest}
+                    className="gap-2"
+                    disabled={guests.length >= maxRegisterableGuests}
+                  >
+                    <Plus className="h-4 w-4" />
+                    Adicionar Hóspede
+                    {guests.length >= maxRegisterableGuests && " (Limite da reserva)"}
+                  </Button>
+                )}
               </div>
 
-              {/* Indicador de capacidade (mesma lógica do check-in web) */}
-              {maxCapacity !== null && (
-                <div className={`text-sm text-center p-3 rounded-lg ${
-                  guests.length >= maxCapacity 
-                    ? "bg-red-50 text-red-700 border border-red-200" 
+              {/* Indicador: limite vem da reserva; capacidade da categoria é referência */}
+              <div
+                className={`text-sm text-center p-3 rounded-lg ${
+                  guests.length >= maxRegisterableGuests
+                    ? "bg-slate-50 text-slate-700 border border-slate-200"
                     : "bg-slate-50 text-slate-600 border border-slate-200"
-                }`}>
-                  <div className="font-semibold mb-1">
-                    Capacidade da categoria: {maxCapacity} hóspede(s)
-                  </div>
-                  {maxAdults !== null && maxChildren !== null && (
-                    <div className="text-xs text-slate-500 mb-1">
-                      ({maxAdults} adulto(s) + {maxChildren} criança(s))
-                    </div>
-                  )}
-                  <div className={`text-sm font-medium ${
-                    guests.length >= maxCapacity ? "text-red-700" : "text-slate-700"
-                  }`}>
-                    {guests.length} de {maxCapacity} cadastrado(s)
-                    {guests.length >= maxCapacity && " - Limite atingido!"}
-                  </div>
+                }`}
+              >
+                <div className="font-semibold mb-1">
+                  Hóspedes previstos na reserva: {maxRegisterableGuests}
                 </div>
-              )}
-              {maxCapacity === null && (
-                <div className="text-xs text-slate-500 text-center p-2 bg-yellow-50 border border-yellow-200 rounded">
-                  ⚠️ Capacidade da categoria não disponível
+                {maxCapacity !== null && maxCapacity > maxRegisterableGuests && (
+                  <div className="text-xs text-slate-500 mb-1">
+                    Capacidade máxima do quarto: {maxCapacity} hóspede(s)
+                    {maxAdults !== null && maxChildren !== null
+                      ? ` (${maxAdults} adulto(s) + ${maxChildren} criança(s))`
+                      : ""}
+                  </div>
+                )}
+                <div className="text-sm font-medium text-slate-700">
+                  {guests.length} de {maxRegisterableGuests} cadastrado(s)
                 </div>
-              )}
+              </div>
 
               {guests.map((guest, index) => (
                 <Card key={index} className="p-4">
