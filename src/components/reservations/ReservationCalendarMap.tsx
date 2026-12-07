@@ -158,11 +158,11 @@ const statusConfig: Record<string, {
     legendColor: "#f43f5e" 
   },
   blocked: { 
-    bg: "bg-[#FEE2E2]", 
-    text: "text-red-900", 
+    bg: "bg-black", 
+    text: "text-white", 
     label: "Bloqueado", 
-    border: "border-[#FCA5A5]", 
-    legendColor: "#F87171"
+    border: "border-neutral-900", 
+    legendColor: "#000000",
   },
   preregistration: { 
     bg: "bg-violet-500", 
@@ -176,8 +176,14 @@ const statusConfig: Record<string, {
 /** Bolinha no mapa: web check-in concluído (pré check-in), antes do check-in no hotel */
 const PRE_CHECKIN_DOT_COLOR = "#a855f7";
 
-/** Faixa contínua de bloqueio / manutenção parcial no mapa */
-const MAP_BLOCK_BAND =
+const MAP_RESERVATION_BLOCK_COLOR = "#000000";
+
+/** Faixa de bloqueio de reserva (período indisponível) */
+const MAP_RESERVATION_BLOCK_BAND =
+  "border-neutral-900 bg-black text-white shadow-sm ring-1 ring-black/20";
+
+/** Faixa de manutenção parcial no mapa */
+const MAP_MAINTENANCE_PERIOD_BAND =
   "border-[#FCA5A5] bg-[#FEE2E2] text-red-900 shadow-sm ring-1 ring-[#FCA5A5]/40";
 
 function extractBlockReason(notes?: string | null): string {
@@ -3795,7 +3801,7 @@ export const ReservationCalendarMap = ({
                                   role="presentation"
                                   className={cn(
                                     "absolute z-[6] flex cursor-pointer items-center gap-1 rounded-lg border px-1.5 py-0.5 pointer-events-auto",
-                                    MAP_BLOCK_BAND,
+                                    MAP_MAINTENANCE_PERIOD_BAND,
                                     "hover:brightness-[0.97] active:scale-[0.99]",
                                   )}
                                   style={{
@@ -3974,7 +3980,7 @@ export const ReservationCalendarMap = ({
                                   className={cn(
                                   "absolute rounded-lg border transition-all duration-150 flex items-center gap-1.5 px-2 py-0.5 group",
                                     isBlockReservation
-                                      ? cn(MAP_BLOCK_BAND, "z-[12]")
+                                      ? cn(MAP_RESERVATION_BLOCK_BAND, "z-[12]")
                                       : cn("rounded-md shadow-sm", statusColor.bg, statusColor.text, statusColor.border),
                                   isResizingThis && resizingReservation.conflict && "ring-2 ring-rose-400",
                                   isResizingThis && !resizingReservation.conflict && previewNightDelta > 0 && "ring-2 ring-amber-400",
@@ -4008,7 +4014,9 @@ export const ReservationCalendarMap = ({
                                         : showCheckinDot
                                           ? `Check-in · ${statusColor.label}`
                                           : statusColor.label,
-                                      statusColor: isBlockReservation ? "#F87171" : statusColor.legendColor,
+                                      statusColor: isBlockReservation
+                                        ? MAP_RESERVATION_BLOCK_COLOR
+                                        : statusColor.legendColor,
                                       x: rect.left + rect.width / 2,
                                       y: rect.top,
                                     });
@@ -4083,7 +4091,7 @@ export const ReservationCalendarMap = ({
                                     />
                                   )}
                                   {reservation.status === "blocked" ? (
-                                    <Lock className="h-3 w-3 shrink-0 text-red-700" />
+                                    <Lock className="h-3 w-3 shrink-0 text-white" />
                                   ) : (reservation.adults || 1) + (reservation.children || 0) >= 2 ? (
                                     <Users className="h-3 w-3 opacity-70 flex-shrink-0" aria-hidden title="2 ou mais hóspedes" />
                                   ) : (
@@ -4387,12 +4395,19 @@ export const ReservationCalendarMap = ({
                 <div
                   className={cn(
                     "border-b px-3 py-2.5",
-                    isBlocked ? "border-[#FCA5A5]/50 bg-[#FEE2E2]" : "border-slate-100 bg-slate-50",
+                    isBlocked ? "border-neutral-800 bg-black" : "border-slate-100 bg-slate-50",
                   )}
                 >
                   <div className="flex items-center gap-2">
-                    {isBlocked && <Lock className="h-4 w-4 shrink-0 text-red-700" />}
-                    <div className="truncate text-sm font-semibold text-red-900">{previewTitle}</div>
+                    {isBlocked && <Lock className="h-4 w-4 shrink-0 text-white" />}
+                    <div
+                      className={cn(
+                        "truncate text-sm font-semibold",
+                        isBlocked ? "text-white" : "text-slate-900",
+                      )}
+                    >
+                      {previewTitle}
+                    </div>
                   </div>
                 </div>
               )}
@@ -4414,10 +4429,10 @@ export const ReservationCalendarMap = ({
                 </div>
 
                 {isBlocked && blockReason && (
-                  <div className="flex items-start gap-2 rounded-lg border border-[#FCA5A5]/40 bg-[#FEE2E2]/60 px-2 py-1.5 text-[11px] text-red-900">
-                    <Tag className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+                  <div className="flex items-start gap-2 rounded-lg border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] text-neutral-900">
+                    <Tag className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-600" />
                     <div>
-                      <span className="font-medium text-red-800/80">Motivo: </span>
+                      <span className="font-medium text-neutral-700">Motivo: </span>
                       <span>{blockReason}</span>
                     </div>
                   </div>
@@ -4506,7 +4521,7 @@ export const ReservationCalendarMap = ({
               <div className="border-b border-[#FCA5A5]/50 bg-[#FEE2E2] px-3 py-2.5">
                 <div className="flex items-center gap-2">
                   <Wrench className="h-4 w-4 shrink-0 text-red-700" />
-                  <span className="truncate text-sm font-semibold text-red-900">Bloqueio de período</span>
+                  <span className="truncate text-sm font-semibold text-red-900">Manutenção no período</span>
                 </div>
               </div>
               <div className="space-y-2 px-3 py-2.5">
