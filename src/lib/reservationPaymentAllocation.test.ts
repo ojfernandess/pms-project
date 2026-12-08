@@ -99,4 +99,38 @@ describe("allocateReservationPayments", () => {
 
     expect(remainingForBase).toBeCloseTo(150, 2);
   });
+
+  it("estorno de [COMPONENT:all] com taxa restaura pendência da taxa e do base", () => {
+    const paymentId = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const feeRowId = "fee-row-1";
+    const payments = [
+      {
+        id: paymentId,
+        amount: 160,
+        notes:
+          "[COMPONENT:all] | Itens quitados: Valor base (R$ 100,00); Estacionamento (R$ 60,00)",
+        created_at: "2025-01-02T12:00:00Z",
+      },
+      {
+        amount: -160,
+        notes: `[REFUND:${paymentId}] Estorno`,
+        created_at: "2025-01-03T12:00:00Z",
+      },
+    ];
+    const serviceFees = [
+      { id: feeRowId, amount: 60, quantity: 1, created_at: "2025-01-01T10:00:00Z" },
+    ];
+
+    const { remainingForBase, feesPaid } = allocateReservationPayments({
+      payments,
+      serviceFees,
+      originalBaseAmount: 100,
+      extensionAmount: 0,
+      wasCreatedWithoutPayment: true,
+      extensionAddedAt: null,
+    });
+
+    expect(remainingForBase).toBeCloseTo(100, 2);
+    expect(feesPaid[feeRowId] ?? 0).toBeCloseTo(0, 2);
+  });
 });
