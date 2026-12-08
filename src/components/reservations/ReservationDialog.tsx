@@ -509,6 +509,42 @@ export const ReservationDialog = ({
     }
   };
 
+  const persistReservationBillingMeta = async (reservationId: string) => {
+    const billingCompany = crmB2bCompanies.find((c) => c.id === crmCompanyId);
+    const billingTermDays = billingCompany
+      ? resolvePaymentTermDays(parseCommercialTerms(billingCompany.commercial_terms))
+      : 30;
+    const shouldLinkCrmCompany =
+      Boolean(crmCompanyId) &&
+      (isBilledReservationMode(billingMode) || financialResponsibleIsCompany);
+
+    try {
+      const { error } = await supabase
+        .from("reservations")
+        .update({
+          billing_mode: billingMode,
+          billing_details: isBilledReservationMode(billingMode)
+            ? buildBillingDetailsPayload({
+                allocation: billingAllocation,
+                paymentTermDays: billingTermDays,
+                dueDate: billingDueDate,
+                purchaseOrder: billingPurchaseOrder,
+                costCenter: billingCostCenter,
+                billingNotes: billingNotesExtra,
+              })
+            : {},
+          crm_company_id: shouldLinkCrmCompany ? crmCompanyId : null,
+        })
+        .eq("id", reservationId);
+      if (error) {
+        console.error("Erro ao gravar faturamento da reserva:", error);
+        toast.error("Reserva criada, mas não foi possível salvar o modo de faturamento.");
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   const persistCleaningFeeIfNeeded = async (createdReservationId: string) => {
     if (!includeCleaningInQuote || !cleaningConfigured || !cleaningFeeConfig?.serviceFeeId) {
       return;
@@ -1713,11 +1749,16 @@ export const ReservationDialog = ({
       const establishmentId =
         selectedEstablishment?.id || localStorage.getItem("selectedEstablishmentId");
 
+      const distinctGuestFlow =
+        hasFinancialResponsible ||
+        financialResponsibleIsCompany ||
+        isBilledReservationMode(billingMode);
+
       const billingValidation = validateBillingBeforeSave({
         billingMode,
         crmCompanyId: crmCompanyId || null,
-        hasGuestDistinct: hasFinancialResponsible,
-        guestName: hasFinancialResponsible ? guestData.full_name : clientData.full_name,
+        hasGuestDistinct: distinctGuestFlow,
+        guestName: distinctGuestFlow ? guestData.full_name : clientData.full_name,
       });
       if (billingValidation) {
         toast.error(billingValidation);
@@ -1753,10 +1794,17 @@ export const ReservationDialog = ({
         }
       }
 
-      const needsDistinctGuest =
-        hasFinancialResponsible || isBilledReservationMode(billingMode);
+      let financialClientId: string | null = foundFinancialClientId;
+
+      const needsDistinctGuest = distinctGuestFlow;
 
       if (needsDistinctGuest) {
+        if (!guestData.full_name?.trim()) {
+          toast.error("Nome do hóspede é obrigatório");
+          setLoading(false);
+          return;
+        }
+
         if (!isBilledReservationMode(billingMode)) {
         if (financialResponsibleIsCompany) {
           if (!financialResponsibleData.full_name?.trim()) {
@@ -1779,15 +1827,9 @@ export const ReservationDialog = ({
           return;
         }
 
-        if (!guestData.full_name) {
-          toast.error("Nome do hóspede é obrigatório");
-          setLoading(false);
-          return;
-        }
-
         setCreatingClient(true);
 
-        let financialClientId = foundFinancialClientId;
+        financialClientId = foundFinancialClientId;
         if (financialResponsibleIsCompany && crmCompanyId && establishmentId && !financialClientId) {
           try {
             const synced = await syncCrmCompanyBillingClient(crmCompanyId, establishmentId);
@@ -1809,6 +1851,9 @@ export const ReservationDialog = ({
               document_number: financialResponsibleData.document_number || null,
               document_type: financialResponsibleData.document_type || null,
               establishment_id: establishmentId || undefined,
+              ...(financialResponsibleIsCompany && crmCompanyId
+                ? { crm_company_id: crmCompanyId }
+                : {}),
             }])
             .select()
             .single();
@@ -1825,6 +1870,8 @@ export const ReservationDialog = ({
         } else {
           toast.info(`Usando responsável financeiro existente: "${financialResponsibleData.full_name}"`);
         }
+        } else if (clientId) {
+          financialClientId = String(clientId);
         }
 
         // Hóspede: Usar existente se encontrado, senão criar
@@ -1856,9 +1903,23 @@ export const ReservationDialog = ({
           toast.info(`Usando hóspede existente: "${guestData.full_name}"`);
         }
 
-        if (!isBilledReservationMode(billingMode)) {
-          clientId = financialClientId;
+        if (!financialClientId) {
+          toast.error("Não foi possível identificar o responsável financeiro da reserva.");
+          setCreatingClient(false);
+          setLoading(false);
+          return;
         }
+
+        if (guestClientId && financialClientId === guestClientId && distinctGuestFlow) {
+          toast.error(
+            "O responsável financeiro não pode ser o mesmo cadastro do hóspede. Verifique a empresa no CRM ou o tipo de cliente.",
+          );
+          setCreatingClient(false);
+          setLoading(false);
+          return;
+        }
+
+        clientId = financialClientId;
 
         // Armazenar guest_id para enviar na reserva
         formData.guest_id = guestClientId;
@@ -2098,7 +2159,7 @@ export const ReservationDialog = ({
       };
 
       // Adicionar guest_id e guest_name se houver responsável financeiro diferente
-      if (hasFinancialResponsible) {
+      if (distinctGuestFlow) {
         // Modo duplo: Responsável financeiro diferente do hóspede
         // Usar foundGuestClientId se disponível (do estado atual), senão usar formData.guest_id
         const guestIdToUse = foundGuestClientId || formData.guest_id;
@@ -2128,7 +2189,10 @@ export const ReservationDialog = ({
         ? resolvePaymentTermDays(parseCommercialTerms(billingCompany.commercial_terms))
         : 30;
       reservationData.billing_mode = billingMode;
-      reservationData.crm_company_id = isBilledReservationMode(billingMode) ? crmCompanyId : null;
+      reservationData.crm_company_id =
+        isBilledReservationMode(billingMode) || (financialResponsibleIsCompany && crmCompanyId)
+          ? crmCompanyId || null
+          : null;
       reservationData.billing_details = isBilledReservationMode(billingMode)
         ? buildBillingDetailsPayload({
             allocation: billingAllocation,
@@ -2850,6 +2914,7 @@ export const ReservationDialog = ({
           skipPreCreateAvailabilityCheck: Boolean(cleanReservationData.room_id),
         });
         if (created?.id) {
+          await persistReservationBillingMeta(created.id);
           void persistCleaningFeeIfNeeded(created.id);
           void persistParkingIfNeeded(created);
           if (createNewClient) {
@@ -5052,6 +5117,7 @@ export const ReservationDialog = ({
                     skipPreCreateAvailabilityCheck: Boolean(cleanReservationData.room_id),
                   });
                   if (createdPast?.id) {
+                    await persistReservationBillingMeta(createdPast.id);
                     await persistCleaningFeeIfNeeded(createdPast.id);
                     await persistParkingIfNeeded(createdPast);
                   }
