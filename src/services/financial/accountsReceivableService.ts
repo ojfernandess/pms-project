@@ -20,6 +20,7 @@ import {
   type BatchReceivableSettlementItem,
 } from "@/services/financial/financialSettlementsService";
 import { searchEstablishmentClients } from "@/services/financial/financialDebtorsService";
+import { isReceivableHiddenByConsolidation } from "@/services/financial/consolidatedBillingService";
 
 export type ReceivableDebtorType = "guest" | "company" | "other";
 
@@ -608,7 +609,11 @@ export async function getAccountsReceivable(
 
     if (error) throw error;
 
-    return { success: true, data: data as AccountsReceivable[] };
+    const visible = ((data || []) as AccountsReceivable[]).filter(
+      (row) => !isReceivableHiddenByConsolidation(row.metadata as Record<string, unknown> | undefined),
+    );
+
+    return { success: true, data: visible };
   } catch (error: any) {
     console.error("Erro ao buscar contas a receber:", error);
     return { success: false, error: error.message || "Erro ao buscar contas a receber" };
@@ -643,6 +648,9 @@ export async function getAccountsReceivableSummary(
     };
 
     (data || []).forEach((item: any) => {
+      if (isReceivableHiddenByConsolidation(item.metadata as Record<string, unknown> | undefined)) {
+        return;
+      }
       const amount = Number(item.amount || 0);
       const paid = Number(item.paid_amount || 0);
       const open = titleOpenBalance(amount, paid);

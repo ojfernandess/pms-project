@@ -39,6 +39,7 @@ const MODULES = [
   { key: "quotes", label: "Orçamentos" },
   { key: "pricing", label: "Tarifas" },
   { key: "financial", label: "Financeiro" },
+  { key: "financial_billed", label: "Reserva faturada (AR)" },
   { key: "clients", label: "Clientes" },
   { key: "units", label: "Unidades" },
   { key: "maintenance", label: "Manutenção" },
@@ -65,6 +66,11 @@ const ACTIONS = [
 const MODULE_SPECIFIC_ACTIONS: Record<string, Array<{ key: string; label: string }>> = {
   reservations: [
     { key: "block", label: "Bloquear" },
+  ],
+  financial_billed: [
+    { key: "consolidate", label: "Fatura consolidada" },
+    { key: "receive", label: "Receber" },
+    { key: "reverse", label: "Estornar recebimento" },
   ],
 };
 

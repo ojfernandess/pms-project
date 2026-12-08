@@ -42,6 +42,29 @@ export class CrmB2bService {
     });
   }
 
+  async getCompany(user: SessionUser, crmCompanyId: string) {
+    const company = await this.prisma.crm_companies.findUnique({
+      where: { id: crmCompanyId },
+      include: {
+        contacts: {
+          include: {
+            crm_contact: { select: { id: true, full_name: true, email: true, phone: true } },
+          },
+        },
+        billing_clients: {
+          select: {
+            establishment_id: true,
+            client_id: true,
+            updated_at: true,
+          },
+        },
+      },
+    });
+    if (!company || company.deleted_at) throw new NotFoundException("Company not found");
+    this.auth.assertCompany(user, company.company_id);
+    return company;
+  }
+
   async upsertCompany(
     user: SessionUser,
     input: {
@@ -57,6 +80,7 @@ export class CrmB2bService {
       commercialOwner?: string;
       notes?: string;
       commercialTerms?: unknown;
+      isActive?: boolean;
     },
   ) {
     this.auth.assertCompany(user, input.companyId);
@@ -73,6 +97,7 @@ export class CrmB2bService {
       commercial_owner: input.commercialOwner?.trim() || null,
       notes: input.notes?.trim() || null,
       commercial_terms: (input.commercialTerms ?? {}) as Prisma.InputJsonValue,
+      is_active: input.isActive ?? true,
       updated_at: new Date(),
     };
 
@@ -127,6 +152,38 @@ export class CrmB2bService {
         is_primary: input.isPrimary ?? false,
       },
     });
+  }
+
+  async syncBillingClient(user: SessionUser, establishmentId: string, crmCompanyId: string) {
+    const { companyId } = await this.auth.assertEstablishment(user, establishmentId);
+    const crm = await this.prisma.crm_companies.findUnique({ where: { id: crmCompanyId } });
+    if (!crm || crm.deleted_at) throw new NotFoundException("Company not found");
+    if (crm.company_id !== companyId) throw new BadRequestException("Empresa fora do tenant");
+
+    const rows = await this.prisma.$queryRaw<{ sync_crm_company_billing_client: string }[]>`
+      SELECT public.sync_crm_company_billing_client(
+        ${establishmentId}::uuid,
+        ${crmCompanyId}::uuid
+      ) AS sync_crm_company_billing_client
+    `;
+    const clientId = rows[0]?.sync_crm_company_billing_client;
+    if (!clientId) throw new BadRequestException("Falha ao sincronizar cliente financeiro");
+    return { clientId };
+  }
+
+  async getFinancialSummary(user: SessionUser, establishmentId: string, crmCompanyId: string) {
+    const { companyId } = await this.auth.assertEstablishment(user, establishmentId);
+    const crm = await this.prisma.crm_companies.findUnique({ where: { id: crmCompanyId } });
+    if (!crm || crm.deleted_at) throw new NotFoundException("Company not found");
+    if (crm.company_id !== companyId) throw new BadRequestException("Empresa fora do tenant");
+
+    const rows = await this.prisma.$queryRaw<{ summary: unknown }[]>`
+      SELECT public.get_crm_company_financial_summary(
+        ${establishmentId}::uuid,
+        ${crmCompanyId}::uuid
+      ) AS summary
+    `;
+    return rows[0]?.summary ?? {};
   }
 
   async softDelete(user: SessionUser, crmCompanyId: string) {

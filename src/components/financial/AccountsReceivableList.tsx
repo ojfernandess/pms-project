@@ -34,9 +34,13 @@ import {
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { useAccountsReceivable } from "@/hooks/useAccountsReceivable";
+import { usePermissions } from "@/hooks/usePermissions";
 import { formatCurrency } from "@/lib/financialUtils";
 import { formatDate } from "@/lib/reservationUtils";
-import { Loader2, DollarSign, Search, Eye, Plus, X, Layers } from "lucide-react";
+import { Loader2, DollarSign, Search, Eye, Plus, X, Layers, FileStack, Hash, User, Calendar } from "lucide-react";
+import { useEstablishment } from "@/contexts/EstablishmentContext";
+import { ConsolidatedBilledInvoiceDialog } from "./ConsolidatedBilledInvoiceDialog";
+import { ReceivablePaymentProgress } from "./ReceivablePaymentProgress";
 import { Checkbox } from "@/components/ui/checkbox";
 import { titleOpenBalance } from "@/lib/financial/financialTitleStatus";
 import { receivableCategoryLabel, resolveReceivableDebtorLabel, RECEIVABLE_CATEGORIES } from "@/lib/financial/receivableCategories";
@@ -130,6 +134,9 @@ export const AccountsReceivableList = () => {
   const [batchMode, setBatchMode] = useState(false);
   const [selectedBatchIds, setSelectedBatchIds] = useState<string[]>([]);
   const [batchDialogOpen, setBatchDialogOpen] = useState(false);
+  const [consolidateDialogOpen, setConsolidateDialogOpen] = useState(false);
+  const { selectedEstablishment } = useEstablishment();
+  const { canBilled } = usePermissions();
 
   const filters = {
     status: statusFilter !== "all" && statusFilter !== "overdue" ? (statusFilter as AccountsReceivable["status"]) : undefined,
@@ -152,6 +159,38 @@ export const AccountsReceivableList = () => {
       return (result.data || []).filter((s) => !s.reversed_at);
     },
     enabled: paymentDialogOpen && !!selectedReceivable?.id,
+  });
+
+  const { data: viewSettlements = [] } = useQuery({
+    queryKey: ["receivable_settlements_view", receivableForView?.id],
+    queryFn: async () => {
+      if (!receivableForView?.id) return [];
+      const result = await listReceivableSettlements(receivableForView.id);
+      if (!result.success) throw new Error(result.error);
+      return (result.data || []).filter((s) => !s.reversed_at);
+    },
+    enabled: viewDetailsOpen && !!receivableForView?.id,
+  });
+
+  const consolidatedInvoiceId =
+    receivableForView?.metadata && typeof receivableForView.metadata === "object"
+      ? (receivableForView.metadata as Record<string, unknown>).billed_invoice_id
+      : undefined;
+
+  const { data: consolidatedInvoiceDetail } = useQuery({
+    queryKey: ["consolidated-billed-invoice", consolidatedInvoiceId],
+    queryFn: async () => {
+      const { getConsolidatedBilledInvoice } = await import(
+        "@/services/financial/consolidatedBillingService"
+      );
+      const result = await getConsolidatedBilledInvoice(String(consolidatedInvoiceId));
+      if (!result.success) throw new Error(result.error);
+      return result.data;
+    },
+    enabled:
+      viewDetailsOpen &&
+      !!consolidatedInvoiceId &&
+      !!(receivableForView?.metadata as Record<string, unknown> | undefined)?.consolidated_billed_invoice,
   });
 
   // Buscar reserva e hóspede quando abrir o diálogo de detalhes
@@ -547,6 +586,13 @@ export const AccountsReceivableList = () => {
             </Button>
           )}
 
+          {establishmentId && canBilled("consolidate") && (
+            <Button variant="outline" onClick={() => setConsolidateDialogOpen(true)}>
+              <FileStack className="h-4 w-4 mr-2" />
+              Fatura consolidada
+            </Button>
+          )}
+
           <Button onClick={() => setCreateDialogOpen(true)}>
             <Plus className="h-4 w-4 mr-2" />
             Nova conta
@@ -649,7 +695,10 @@ export const AccountsReceivableList = () => {
                             Ver reserva
                           </Button>
                         )}
-                        {remaining > 0.02 && receivable.status !== "cancelled" && !batchMode && (
+                        {remaining > 0.02 &&
+                          receivable.status !== "cancelled" &&
+                          !batchMode &&
+                          canBilled("receive") && (
                           <Button
                             variant="outline"
                             size="sm"
@@ -697,26 +746,14 @@ export const AccountsReceivableList = () => {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
-            <div>
-              <Label>Valor Total</Label>
-              <p className="text-sm text-muted-foreground">
-                {formatCurrency(selectedReceivable?.amount || 0)}
-              </p>
-            </div>
-            <div>
-              <Label>Valor Pago</Label>
-              <p className="text-sm text-muted-foreground">
-                {formatCurrency(selectedReceivable?.paid_amount || 0)}
-              </p>
-            </div>
-            <div>
-              <Label>Saldo Restante</Label>
-              <p className="text-sm font-semibold">
-                {formatCurrency(
-                  (selectedReceivable?.amount || 0) - (selectedReceivable?.paid_amount || 0)
-                )}
-              </p>
-            </div>
+            {selectedReceivable && (
+              <ReceivablePaymentProgress
+                amount={selectedReceivable.amount}
+                paidAmount={selectedReceivable.paid_amount}
+                settlements={settlementHistory}
+                showTimeline
+              />
+            )}
             <div>
               <Label htmlFor="payment-amount">Valor do recebimento</Label>
               <Input
@@ -751,22 +788,6 @@ export const AccountsReceivableList = () => {
                 <Input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Opcional" />
               </div>
             </div>
-            {settlementHistory.length > 0 && (
-              <div className="rounded-lg border p-3 space-y-2">
-                <p className="text-sm font-medium">Histórico de recebimentos</p>
-                <ul className="text-sm space-y-1 max-h-32 overflow-y-auto">
-                  {settlementHistory.map((s) => (
-                    <li key={s.id} className="flex justify-between text-muted-foreground">
-                      <span>
-                        {format(new Date(s.effective_date), "dd/MM/yyyy", { locale: ptBR })}
-                        {s.payment_method ? ` · ${s.payment_method}` : ""}
-                      </span>
-                      <span className="font-medium text-foreground">{formatCurrency(s.amount)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
           </div>
           <DialogFooter>
             <Button
@@ -807,6 +828,15 @@ export const AccountsReceivableList = () => {
         }}
       />
 
+      {establishmentId && (
+        <ConsolidatedBilledInvoiceDialog
+          open={consolidateDialogOpen}
+          onOpenChange={setConsolidateDialogOpen}
+          establishmentId={establishmentId}
+          tenantCompanyId={selectedEstablishment?.company_id}
+        />
+      )}
+
       {/* Dialog Ver hóspede e reserva */}
       <Dialog open={viewDetailsOpen} onOpenChange={setViewDetailsOpen}>
         <DialogContent className="max-w-md">
@@ -822,6 +852,33 @@ export const AccountsReceivableList = () => {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">
+            {receivableForView && (
+              <ReceivablePaymentProgress
+                amount={receivableForView.amount}
+                paidAmount={receivableForView.paid_amount}
+                settlements={viewSettlements}
+              />
+            )}
+
+            {consolidatedInvoiceDetail?.lines &&
+              Array.isArray(consolidatedInvoiceDetail.lines) &&
+              (consolidatedInvoiceDetail.lines as unknown[]).length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-sm font-medium">Reservas na fatura consolidada</h4>
+                <ul className="text-sm border rounded-lg divide-y max-h-48 overflow-y-auto">
+                  {(consolidatedInvoiceDetail.lines as Record<string, unknown>[]).map((line) => (
+                    <li key={String(line.id)} className="px-3 py-2 flex justify-between gap-2">
+                      <span>
+                        <span className="font-medium">{String(line.reservation_code)}</span>
+                        <span className="text-muted-foreground"> · {String(line.guest_name || "—")}</span>
+                      </span>
+                      <span className="shrink-0">{formatCurrency(Number(line.open_amount_at_issue || 0))}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             {isLoadingDetails ? (
               <div className="flex items-center justify-center py-8">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />

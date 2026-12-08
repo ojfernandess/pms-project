@@ -489,6 +489,11 @@ export class CrmController {
     return this.b2b.listCompanies(user, companyId, q);
   }
 
+  @Get("companies/:crmCompanyId")
+  getB2bCompany(@CurrentUser() user: SessionUser, @Param("crmCompanyId") crmCompanyId: string) {
+    return this.b2b.getCompany(user, crmCompanyId);
+  }
+
   @Post("companies")
   upsertB2bCompany(
     @CurrentUser() user: SessionUser,
@@ -506,9 +511,28 @@ export class CrmController {
       commercialOwner?: string;
       notes?: string;
       commercialTerms?: unknown;
+      isActive?: boolean;
     },
   ) {
     return this.b2b.upsertCompany(user, body);
+  }
+
+  @Post("companies/:crmCompanyId/sync-billing-client")
+  syncBillingClient(
+    @CurrentUser() user: SessionUser,
+    @Param("crmCompanyId") crmCompanyId: string,
+    @Body() body: { establishmentId: string },
+  ) {
+    return this.b2b.syncBillingClient(user, body.establishmentId, crmCompanyId);
+  }
+
+  @Get("companies/:crmCompanyId/financial-summary")
+  companyFinancialSummary(
+    @CurrentUser() user: SessionUser,
+    @Param("crmCompanyId") crmCompanyId: string,
+    @Query("establishmentId") establishmentId: string,
+  ) {
+    return this.b2b.getFinancialSummary(user, establishmentId, crmCompanyId);
   }
 
   @Post("companies/:crmCompanyId/contacts")

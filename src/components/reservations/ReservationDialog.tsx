@@ -62,6 +62,21 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { AlertTriangle } from "lucide-react";
+import { useEstablishment } from "@/contexts/EstablishmentContext";
+import { ReservationBillingSection } from "@/components/reservations/ReservationBillingSection";
+import { listCrmB2bCompanies, syncCrmCompanyBillingClient } from "@/lib/crm/crmAdvanced";
+import {
+  buildBillingDetailsPayload,
+  defaultAllocationForFees,
+  isBilledReservationMode,
+  parseReservationBillingDetails,
+  suggestDueDate,
+  validateBillingBeforeSave,
+  type BillingFeeLine,
+  type BillingPayer,
+  type ReservationBillingMode,
+} from "@/lib/billing/reservationBilling";
+import { parseCommercialTerms, resolvePaymentTermDays } from "@/lib/billing/crmCompanyCommercialTerms";
 
 /** Evita `GET .../clients?id=eq.null` quando a reserva é de canal OTA sem ficha em `clients`. */
 function isValidUuidForClientLookup(id: unknown): boolean {
@@ -142,8 +157,21 @@ export const ReservationDialog = ({
   const { calculatePrice, calculateNightlyBreakdown } = usePricing();
   const { settings: hotelSettings } = useHotelSettings();
   const { ratePlans } = useRateSystem();
-  const { canDelete } = usePermissions();
+  const { canDelete, canBilled } = usePermissions();
+  const canShowBillingSection = canBilled("read") || canBilled("create") || canBilled("update");
+  const canEditBillingFields =
+    reservationId && isEditMode ? canBilled("update") : canBilled("create");
   const queryClient = useQueryClient();
+  const { selectedEstablishment } = useEstablishment();
+  const tenantCompanyId = selectedEstablishment?.company_id;
+
+  const [billingMode, setBillingMode] = useState<ReservationBillingMode>("prepaid");
+  const [crmCompanyId, setCrmCompanyId] = useState("");
+  const [billingDueDate, setBillingDueDate] = useState("");
+  const [billingPurchaseOrder, setBillingPurchaseOrder] = useState("");
+  const [billingCostCenter, setBillingCostCenter] = useState("");
+  const [billingNotesExtra, setBillingNotesExtra] = useState("");
+  const [billingAllocation, setBillingAllocation] = useState<Record<string, BillingPayer>>({ base: "guest" });
   const [postCreateReservationId, setPostCreateReservationId] = useState<string | null>(null);
   const viewReservationId = reservationId ?? postCreateReservationId ?? undefined;
   const [loading, setLoading] = useState(false);
@@ -484,6 +512,87 @@ export const ReservationDialog = ({
   };
 
   // Calcular total incluindo taxas, limpeza na cotação e desconto do cupom
+  const { data: crmB2bCompanies = [], isLoading: crmCompaniesLoading } = useQuery({
+    queryKey: ["crm-b2b", tenantCompanyId, "reservation-dialog"],
+    queryFn: () => listCrmB2bCompanies(tenantCompanyId!),
+    enabled: !!tenantCompanyId && open,
+  });
+
+  const lodgingBaseForBilling = useMemo(() => {
+    const baseTotal = calculatedTotal || 0;
+    return appliedCoupon && appliedCoupon.valid ? appliedCoupon.final_amount : baseTotal;
+  }, [calculatedTotal, appliedCoupon]);
+
+  const billingFeeLines: BillingFeeLine[] = useMemo(() => {
+    const lines: BillingFeeLine[] = [];
+    reservationServiceFees.forEach((fee: any) => {
+      const amt = Number(fee.amount || 0) * Number(fee.quantity || 1);
+      if (amt <= 0) return;
+      lines.push({
+        key: `fee-${fee.id}`,
+        label: displayServiceFeeName(fee.service_fees) || fee.service_fees?.name || "Taxa",
+        amount: amt,
+      });
+    });
+    if (!reservationId && cleaningConfigured && includeCleaningInQuote && cleaningFeeConfig?.amount) {
+      lines.push({
+        key: "quote-cleaning",
+        label: "Taxa de limpeza (cotação)",
+        amount: Number(cleaningFeeConfig.amount),
+      });
+    }
+    if (!reservationId && parkingConfigured && includeParkingInQuote && parkingFeeConfig) {
+      const nights = calculateNights(formData.checkin_date, formData.checkout_date);
+      const b = computeParkingFeeTotal(parkingFeeConfig, nights);
+      const amt = b.amount * b.quantity;
+      if (amt > 0) {
+        lines.push({
+          key: "quote-parking",
+          label: "Estacionamento (cotação)",
+          amount: amt,
+        });
+      }
+    }
+    return lines;
+  }, [
+    reservationServiceFees,
+    reservationId,
+    cleaningConfigured,
+    includeCleaningInQuote,
+    cleaningFeeConfig?.amount,
+    parkingConfigured,
+    includeParkingInQuote,
+    parkingFeeConfig,
+    formData.checkin_date,
+    formData.checkout_date,
+  ]);
+
+  useEffect(() => {
+    if (!isBilledReservationMode(billingMode)) return;
+    setHasFinancialResponsible(true);
+    setBillingAllocation((prev) => {
+      const next = defaultAllocationForFees(lodgingBaseForBilling, billingFeeLines, billingMode);
+      return { ...next, ...prev };
+    });
+  }, [billingMode, lodgingBaseForBilling, billingFeeLines]);
+
+  useEffect(() => {
+    if (!crmCompanyId || !isBilledReservationMode(billingMode)) return;
+    const company = crmB2bCompanies.find((c) => c.id === crmCompanyId);
+    const terms = parseCommercialTerms(company?.commercial_terms);
+    setBillingDueDate(suggestDueDate(formData.checkin_date, terms));
+  }, [crmCompanyId, billingMode, formData.checkin_date, crmB2bCompanies]);
+
+  const resetBillingForm = useCallback(() => {
+    setBillingMode("prepaid");
+    setCrmCompanyId("");
+    setBillingDueDate("");
+    setBillingPurchaseOrder("");
+    setBillingCostCenter("");
+    setBillingNotesExtra("");
+    setBillingAllocation({ base: "guest" });
+  }, []);
+
   const totalWithFees = useMemo(() => {
     const baseTotal = calculatedTotal || 0;
     const feesTotal = reservationServiceFees.reduce((sum: number, fee: any) => {
@@ -774,6 +883,7 @@ export const ReservationDialog = ({
         document_type: "CPF",
       });
       setHasFinancialResponsible(false);
+      resetBillingForm();
       setCreateNewClient(true); // Sempre em modo de cadastro
       setFoundFinancialClientId(null);
       setFoundGuestClientId(null);
@@ -884,6 +994,24 @@ export const ReservationDialog = ({
 
           const dr = data as Record<string, unknown>;
           const resolvedRoomId = resolveRoomIdFromReservationData(dr);
+
+          const billingRow = data as {
+            billing_mode?: ReservationBillingMode;
+            crm_company_id?: string | null;
+            billing_details?: unknown;
+          };
+          if (billingRow.billing_mode) setBillingMode(billingRow.billing_mode);
+          else setBillingMode("prepaid");
+          setCrmCompanyId(billingRow.crm_company_id || "");
+          const parsedBilling = parseReservationBillingDetails(billingRow.billing_details);
+          setBillingPurchaseOrder(parsedBilling.purchase_order || "");
+          setBillingCostCenter(parsedBilling.cost_center || "");
+          setBillingNotesExtra(parsedBilling.billing_notes || "");
+          if (parsedBilling.due_date) setBillingDueDate(parsedBilling.due_date);
+          if (parsedBilling.allocation) setBillingAllocation(parsedBilling.allocation);
+          if (isBilledReservationMode(billingRow.billing_mode || "prepaid")) {
+            setHasFinancialResponsible(true);
+          }
 
           setFormData({
             client_id: isValidUuidForClientLookup(data.client_id) ? String(data.client_id) : "",
@@ -1323,9 +1451,54 @@ export const ReservationDialog = ({
       let clientId = formData.client_id;
 
       // Sempre criar ou usar cliente existente (busca por documento)
-      const establishmentId = localStorage.getItem("selectedEstablishmentId");
-      
-      if (hasFinancialResponsible) {
+      const establishmentId =
+        selectedEstablishment?.id || localStorage.getItem("selectedEstablishmentId");
+
+      const billingValidation = validateBillingBeforeSave({
+        billingMode,
+        crmCompanyId: crmCompanyId || null,
+        hasGuestDistinct: hasFinancialResponsible,
+        guestName: hasFinancialResponsible ? guestData.full_name : clientData.full_name,
+      });
+      if (billingValidation) {
+        toast.error(billingValidation);
+        setLoading(false);
+        return;
+      }
+
+      if (isBilledReservationMode(billingMode)) {
+        if (!establishmentId) {
+          toast.error("Estabelecimento não selecionado");
+          setLoading(false);
+          return;
+        }
+        try {
+          const synced = await syncCrmCompanyBillingClient(crmCompanyId, establishmentId);
+          clientId = synced.clientId;
+          setFoundFinancialClientId(synced.clientId);
+          setHasFinancialResponsible(true);
+          const company = crmB2bCompanies.find((c) => c.id === crmCompanyId);
+          if (company) {
+            setFinancialResponsibleData({
+              full_name: company.trade_name || company.legal_name,
+              email: company.email || "",
+              phone: company.phone || "",
+              document_number: company.document_number || "",
+              document_type: "CNPJ",
+            });
+          }
+        } catch (syncErr) {
+          toast.error((syncErr as Error).message || "Não foi possível vincular cliente financeiro da empresa");
+          setLoading(false);
+          return;
+        }
+      }
+
+      const needsDistinctGuest =
+        hasFinancialResponsible || isBilledReservationMode(billingMode);
+
+      if (needsDistinctGuest) {
+        if (!isBilledReservationMode(billingMode)) {
         // Validar dados do responsável financeiro
         if (!financialResponsibleData.full_name || !financialResponsibleData.email || !financialResponsibleData.phone) {
           toast.error("Dados do responsável financeiro são obrigatórios (Nome, Email e Telefone)");
@@ -1370,6 +1543,7 @@ export const ReservationDialog = ({
         } else {
           toast.info(`Usando responsável financeiro existente: "${financialResponsibleData.full_name}"`);
         }
+        }
 
         // Hóspede: Usar existente se encontrado, senão criar
         let guestClientId = foundGuestClientId;
@@ -1400,9 +1574,10 @@ export const ReservationDialog = ({
           toast.info(`Usando hóspede existente: "${guestData.full_name}"`);
         }
 
-        // Responsável financeiro será o client_id (para pagamentos)
-        clientId = financialClientId;
-        
+        if (!isBilledReservationMode(billingMode)) {
+          clientId = financialClientId;
+        }
+
         // Armazenar guest_id para enviar na reserva
         formData.guest_id = guestClientId;
         formData.guest_name = guestData.full_name;
@@ -1665,6 +1840,23 @@ export const ReservationDialog = ({
       if (reservationData.guest_name === "") {
         reservationData.guest_name = null;
       }
+
+      const billingCompany = crmB2bCompanies.find((c) => c.id === crmCompanyId);
+      const billingTermDays = billingCompany
+        ? resolvePaymentTermDays(parseCommercialTerms(billingCompany.commercial_terms))
+        : 30;
+      reservationData.billing_mode = billingMode;
+      reservationData.crm_company_id = isBilledReservationMode(billingMode) ? crmCompanyId : null;
+      reservationData.billing_details = isBilledReservationMode(billingMode)
+        ? buildBillingDetailsPayload({
+            allocation: billingAllocation,
+            paymentTermDays: billingTermDays,
+            dueDate: billingDueDate,
+            purchaseOrder: billingPurchaseOrder,
+            costCenter: billingCostCenter,
+            billingNotes: billingNotesExtra,
+          })
+        : {};
 
       // Adicionar data de expiração para pré-reserva
       if (isPreReservation && expirationDate && expirationTime) {
@@ -3899,6 +4091,36 @@ export const ReservationDialog = ({
                   showParkingToggle={!reservationId}
                 />
               )}
+
+            {reservationAction !== "blocked" &&
+            reservationAction !== "preregistration" &&
+            canShowBillingSection &&
+            (!viewReservationId || isEditMode) ? (
+              <ReservationBillingSection
+                billingMode={billingMode}
+                onBillingModeChange={setBillingMode}
+                crmCompanyId={crmCompanyId}
+                onCrmCompanyIdChange={setCrmCompanyId}
+                companies={crmB2bCompanies}
+                companiesLoading={crmCompaniesLoading}
+                dueDate={billingDueDate}
+                onDueDateChange={setBillingDueDate}
+                purchaseOrder={billingPurchaseOrder}
+                onPurchaseOrderChange={setBillingPurchaseOrder}
+                costCenter={billingCostCenter}
+                onCostCenterChange={setBillingCostCenter}
+                billingNotes={billingNotesExtra}
+                onBillingNotesChange={setBillingNotesExtra}
+                allocation={billingAllocation}
+                onAllocationChange={(key, payer) =>
+                  setBillingAllocation((prev) => ({ ...prev, [key]: payer }))
+                }
+                baseAmount={lodgingBaseForBilling}
+                fees={billingFeeLines}
+                paidAmount={Number(currentReservation?.paid_amount || 0)}
+                disabled={!canEditBillingFields}
+              />
+            ) : null}
 
             {/* Motivo do Bloqueio - Apenas para bloqueios */}
             {reservationAction === "blocked" && (

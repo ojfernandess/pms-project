@@ -54,6 +54,8 @@ import {
   calculateNights,
 } from "@/lib/reservationUtils";
 import { allocateReservationPayments } from "@/lib/reservationPaymentAllocation";
+import { ReservationBillingSummaryCard } from "@/components/reservations/ReservationBillingSummaryCard";
+import type { BillingFeeLine } from "@/lib/billing/reservationBilling";
 import { useParkingFeeConfig } from "@/hooks/useParkingFeeConfig";
 import {
   computeParkingFeeTotal,
@@ -206,7 +208,7 @@ const ReservationDetails = () => {
     isCheckoutPending,
   } = useReservations();
   const { calculatePrice } = usePricing();
-  const { canDelete } = usePermissions();
+  const { canDelete, canBilled } = usePermissions();
   
   // Labels e cores para os tipos de ação
   const actionTypeLabels: Record<string, string> = {
@@ -1023,6 +1025,14 @@ const ReservationDetails = () => {
       parkingBillingMode,
     };
   }, [reservationServiceFees, parkingFeeConfig?.billingMode]);
+
+  const reservationBillingFeeLines = useMemo((): BillingFeeLine[] => {
+    return reservationServiceFees.map((fee: any) => ({
+      key: `fee-${fee.id}`,
+      label: fee.service_fees?.name || "Taxa",
+      amount: Number(fee.amount || 0) * Number(fee.quantity || 1),
+    }));
+  }, [reservationServiceFees]);
 
   // Calcular breakdown de pagamentos para determinar quanto de cada taxa foi pago
   const paymentBreakdown = useMemo(() => {
@@ -3044,6 +3054,26 @@ const ReservationDetails = () => {
               </div>
             </div>
             )}
+
+            {!isParkingLodgingLinked &&
+            canBilled("read") &&
+            reservation?.billing_mode &&
+            reservation.billing_mode !== "prepaid" ? (
+              <ReservationBillingSummaryCard
+                billingMode={reservation.billing_mode}
+                billingDetails={reservation.billing_details}
+                baseAmount={Number(reservation.total_amount || 0)}
+                fees={reservationBillingFeeLines}
+                paidAmount={Number(reservation.paid_amount || 0)}
+                companyName={
+                  reservation.financial_responsible?.full_name ||
+                  null
+                }
+                dueDate={
+                  (reservation as { billing_details?: { due_date?: string } }).billing_details?.due_date
+                }
+              />
+            ) : null}
 
             {!isParkingLodgingLinked && reservation?.id && reservation.establishment_id && (
               <ReservationPaymentShareActions

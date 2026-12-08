@@ -4,21 +4,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -29,18 +20,16 @@ import {
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
 import { CrmFeatureGate } from "@/components/crm/CrmFeatureGate";
+import { CrmCompanyBillingSheet } from "@/components/crm/CrmCompanyBillingSheet";
+import {
+  CrmCompanyFormFields,
+  emptyCrmCompanyFormState,
+} from "@/components/crm/CrmCompanyFormFields";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import { listCrmB2bCompanies, upsertCrmB2bCompany } from "@/lib/crm/crmAdvanced";
+import { buildCommercialTermsPayload, parseCommercialTerms, resolvePaymentTermDays } from "@/lib/billing/crmCompanyCommercialTerms";
 import { toast } from "sonner";
 import { Building2, Plus } from "lucide-react";
-
-const PARTNER_TYPES = [
-  { value: "corporate", label: "Corporativo" },
-  { value: "agency", label: "Agência" },
-  { value: "operator", label: "Operadora" },
-  { value: "partner", label: "Parceiro" },
-  { value: "event", label: "Eventos" },
-];
 
 const CrmCompanies = () => {
   const { establishmentId } = useParams<{ establishmentId?: string }>();
@@ -51,14 +40,9 @@ const CrmCompanies = () => {
 
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
-  const [legalName, setLegalName] = useState("");
-  const [tradeName, setTradeName] = useState("");
-  const [documentNumber, setDocumentNumber] = useState("");
-  const [partnerType, setPartnerType] = useState("corporate");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [commercialOwner, setCommercialOwner] = useState("");
-  const [notes, setNotes] = useState("");
+  const [form, setForm] = useState(emptyCrmCompanyFormState);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailOpen, setDetailOpen] = useState(false);
 
   const { data: companies = [], isLoading } = useQuery({
     queryKey: ["crm-b2b", companyId, q],
@@ -67,46 +51,67 @@ const CrmCompanies = () => {
   });
 
   const createMutation = useMutation({
-    mutationFn: () =>
-      upsertCrmB2bCompany({
+    mutationFn: () => {
+      const commercialTerms = buildCommercialTermsPayload({
+        paymentTermPreset: form.paymentTermPreset,
+        paymentTermDaysCustom: Number(form.paymentTermDaysCustom),
+        creditLimit: form.creditLimit ? Number(form.creditLimit) : undefined,
+        billingEmail: form.billingEmail,
+        financialContactName: form.financialContactName,
+        stateRegistration: form.stateRegistration,
+        city: form.city,
+        state: form.state,
+        postalCode: form.postalCode,
+      });
+      return upsertCrmB2bCompany({
         companyId: companyId!,
-        legalName: legalName.trim(),
-        tradeName: tradeName || undefined,
-        documentNumber: documentNumber || undefined,
-        partnerType,
-        email: email || undefined,
-        phone: phone || undefined,
-        commercialOwner: commercialOwner || undefined,
-        notes: notes || undefined,
-      }),
+        legalName: form.legalName.trim(),
+        tradeName: form.tradeName || undefined,
+        documentNumber: form.documentNumber || undefined,
+        partnerType: form.partnerType,
+        email: form.email || undefined,
+        phone: form.phone || undefined,
+        address: form.address || undefined,
+        commercialOwner: form.commercialOwner || undefined,
+        notes: form.notes || undefined,
+        commercialTerms,
+        isActive: form.isActive,
+      });
+    },
     onSuccess: () => {
       toast.success("Empresa cadastrada");
       setOpen(false);
-      setLegalName("");
-      setTradeName("");
-      setDocumentNumber("");
-      setEmail("");
-      setPhone("");
-      setCommercialOwner("");
-      setNotes("");
+      setForm(emptyCrmCompanyFormState());
       queryClient.invalidateQueries({ queryKey: ["crm-b2b", companyId] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
+
+  const openDetail = (id: string) => {
+    setDetailId(id);
+    setDetailOpen(true);
+  };
 
   return (
     <CrmFeatureGate>
       <div className="space-y-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold text-foreground">Empresas & Parceiros</h1>
-            <p className="text-muted-foreground">CRM B2B — agências, corporativo e operadores</p>
+            <h1 className="text-3xl font-bold text-foreground">Empresas para faturamento</h1>
+            <p className="text-muted-foreground">
+              Parceiros B2B com condições de pagamento e vínculo ao cliente financeiro do estabelecimento
+            </p>
           </div>
           <div className="flex gap-2">
             <Button asChild variant="outline" size="sm">
               <Link to={`${base}/crm`}>CRM</Link>
             </Button>
-            <Button onClick={() => setOpen(true)}>
+            <Button
+              onClick={() => {
+                setForm(emptyCrmCompanyFormState());
+                setOpen(true);
+              }}
+            >
               <Plus className="h-4 w-4 mr-2" />
               Nova empresa
             </Button>
@@ -137,34 +142,43 @@ const CrmCompanies = () => {
                   <TableHead>Empresa</TableHead>
                   <TableHead>Tipo</TableHead>
                   <TableHead>Documento</TableHead>
-                  <TableHead>Contato</TableHead>
-                  <TableHead>Responsável</TableHead>
+                  <TableHead>Prazo</TableHead>
+                  <TableHead>Status</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {companies.map((c) => (
-                  <TableRow key={c.id}>
-                    <TableCell>
-                      <div className="font-medium">{c.trade_name || c.legal_name}</div>
-                      {c.trade_name ? (
-                        <div className="text-xs text-muted-foreground">{c.legal_name}</div>
-                      ) : null}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="secondary">{c.partner_type}</Badge>
-                    </TableCell>
-                    <TableCell className="text-sm">{c.document_number || "—"}</TableCell>
-                    <TableCell className="text-sm">
-                      {c.email || c.phone || "—"}
-                      {c.contacts?.length ? (
-                        <div className="text-xs text-muted-foreground">
-                          {c.contacts.length} contato(s) vinculados
-                        </div>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="text-sm">{c.commercial_owner || "—"}</TableCell>
-                  </TableRow>
-                ))}
+                {companies.map((c) => {
+                  const terms = parseCommercialTerms(c.commercial_terms);
+                  const days = resolvePaymentTermDays(terms);
+                  return (
+                    <TableRow
+                      key={c.id}
+                      className="cursor-pointer hover:bg-muted/50"
+                      onClick={() => openDetail(c.id)}
+                    >
+                      <TableCell>
+                        <div className="font-medium">{c.trade_name || c.legal_name}</div>
+                        {c.trade_name ? (
+                          <div className="text-xs text-muted-foreground">{c.legal_name}</div>
+                        ) : null}
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="secondary">{c.partner_type}</Badge>
+                      </TableCell>
+                      <TableCell className="text-sm">{c.document_number || "—"}</TableCell>
+                      <TableCell className="text-sm">
+                        {days === 0 ? "À vista" : `${days} dias`}
+                      </TableCell>
+                      <TableCell>
+                        {c.is_active === false ? (
+                          <Badge variant="outline">Inativa</Badge>
+                        ) : (
+                          <Badge className="bg-emerald-600 hover:bg-emerald-600">Ativa</Badge>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           )}
@@ -175,70 +189,23 @@ const CrmCompanies = () => {
             <DialogHeader>
               <DialogTitle>Nova empresa / parceiro</DialogTitle>
             </DialogHeader>
-            <div className="space-y-3">
-              <div>
-                <Label>Razão social</Label>
-                <Input value={legalName} onChange={(e) => setLegalName(e.target.value)} />
-              </div>
-              <div>
-                <Label>Nome fantasia</Label>
-                <Input value={tradeName} onChange={(e) => setTradeName(e.target.value)} />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label>CNPJ</Label>
-                  <Input
-                    value={documentNumber}
-                    onChange={(e) => setDocumentNumber(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <Label>Tipo</Label>
-                  <Select value={partnerType} onValueChange={setPartnerType}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {PARTNER_TYPES.map((t) => (
-                        <SelectItem key={t.value} value={t.value}>
-                          {t.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <Label>E-mail</Label>
-                  <Input value={email} onChange={(e) => setEmail(e.target.value)} />
-                </div>
-                <div>
-                  <Label>Telefone</Label>
-                  <Input value={phone} onChange={(e) => setPhone(e.target.value)} />
-                </div>
-              </div>
-              <div>
-                <Label>Responsável comercial</Label>
-                <Input
-                  value={commercialOwner}
-                  onChange={(e) => setCommercialOwner(e.target.value)}
-                />
-              </div>
-              <div>
-                <Label>Observações</Label>
-                <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={3} />
-              </div>
-              <Button
-                className="w-full"
-                disabled={!legalName.trim() || createMutation.isPending}
-                onClick={() => createMutation.mutate()}
-              >
-                Salvar
-              </Button>
-            </div>
+            <CrmCompanyFormFields value={form} onChange={(p) => setForm((s) => ({ ...s, ...p }))} />
+            <Button
+              className="w-full"
+              disabled={!form.legalName.trim() || createMutation.isPending}
+              onClick={() => createMutation.mutate()}
+            >
+              Salvar
+            </Button>
           </DialogContent>
         </Dialog>
+
+        <CrmCompanyBillingSheet
+          crmCompanyId={detailId}
+          open={detailOpen}
+          onOpenChange={setDetailOpen}
+          tenantCompanyId={companyId}
+        />
       </div>
     </CrmFeatureGate>
   );

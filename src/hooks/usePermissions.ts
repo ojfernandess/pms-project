@@ -1,6 +1,7 @@
 import { useCurrentEmployeeRole } from "./useEmployees";
 import { useIsSuperAdmin } from "./useUsers";
 import { usePermissions as usePermissionsLib, checkPermission } from "@/lib/permissions";
+import { canBilledBilling, type BilledPermissionAction } from "@/lib/billing/billedPermissions";
 
 export const usePermissions = () => {
   const { role, customPermissions } = useCurrentEmployeeRole();
@@ -30,6 +31,7 @@ export const usePermissions = () => {
         if (feature === "super_admin") return false;
         return true;
       },
+      canBilled: (_action: BilledPermissionAction) => true,
       isSuperAdmin: true,
       role: null,
     };
@@ -37,6 +39,8 @@ export const usePermissions = () => {
 
   return {
     ...permissions,
+    canBilled: (action: BilledPermissionAction) =>
+      canBilledBilling(role, action, customPermissions),
     isSuperAdmin: false,
     role,
   };

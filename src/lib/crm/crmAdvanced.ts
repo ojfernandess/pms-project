@@ -31,13 +31,42 @@ export type CrmB2bCompany = {
   partner_type: string;
   email: string | null;
   phone: string | null;
+  address?: string | null;
   commercial_owner: string | null;
   notes: string | null;
+  commercial_terms?: Record<string, unknown> | null;
+  is_active?: boolean;
   _count?: { contacts: number };
   contacts?: Array<{
     id: string;
     role: string | null;
     crm_contact: { id: string; full_name: string; email: string | null };
+  }>;
+  billing_clients?: Array<{
+    establishment_id: string;
+    client_id: string;
+    updated_at: string;
+  }>;
+};
+
+export type CrmCompanyFinancialSummary = {
+  crm_company_id: string;
+  establishment_id: string;
+  billing_client_id: string | null;
+  invoice_count: number;
+  total_billed: number;
+  total_received: number;
+  total_pending: number;
+  total_overdue: number;
+  recent_receivables: Array<{
+    id: string;
+    description: string;
+    amount: number;
+    paid_amount: number;
+    due_date: string;
+    status: string;
+    reservation_id: string | null;
+    created_at: string;
   }>;
 };
 
@@ -110,6 +139,56 @@ export async function listCrmB2bCompanies(companyId: string, q?: string) {
   }
 }
 
+export async function getCrmB2bCompany(crmCompanyId: string) {
+  try {
+    return await crmFetch<CrmB2bCompany>(`/companies/${crmCompanyId}`);
+  } catch {
+    const { data, error } = await (supabase as any)
+      .from("crm_companies")
+      .select(
+        "*, contacts:crm_company_contacts(id, role, crm_contact:crm_contacts(id, full_name, email, phone)), billing_clients:crm_company_billing_clients(establishment_id, client_id, updated_at)",
+      )
+      .eq("id", crmCompanyId)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error("Empresa não encontrada");
+    return data as CrmB2bCompany;
+  }
+}
+
+export async function syncCrmCompanyBillingClient(crmCompanyId: string, establishmentId: string) {
+  try {
+    return await crmFetch<{ clientId: string }>(`/companies/${crmCompanyId}/sync-billing-client`, {
+      method: "POST",
+      body: JSON.stringify({ establishmentId }),
+    });
+  } catch {
+    const { data, error } = await (supabase as any).rpc("sync_crm_company_billing_client", {
+      p_establishment_id: establishmentId,
+      p_crm_company_id: crmCompanyId,
+    });
+    if (error) throw error;
+    return { clientId: data as string };
+  }
+}
+
+export async function getCrmCompanyFinancialSummary(crmCompanyId: string, establishmentId: string) {
+  try {
+    const qs = new URLSearchParams({ establishmentId });
+    return await crmFetch<CrmCompanyFinancialSummary>(
+      `/companies/${crmCompanyId}/financial-summary?${qs}`,
+    );
+  } catch {
+    const { data, error } = await (supabase as any).rpc("get_crm_company_financial_summary", {
+      p_establishment_id: establishmentId,
+      p_crm_company_id: crmCompanyId,
+    });
+    if (error) throw error;
+    return data as CrmCompanyFinancialSummary;
+  }
+}
+
 export async function upsertCrmB2bCompany(body: Record<string, unknown>) {
   try {
     return await crmFetch<CrmB2bCompany>("/companies", {
@@ -117,7 +196,7 @@ export async function upsertCrmB2bCompany(body: Record<string, unknown>) {
       body: JSON.stringify(body),
     });
   } catch {
-    const payload = {
+    const payload: Record<string, unknown> = {
       company_id: body.companyId,
       legal_name: body.legalName,
       trade_name: body.tradeName || null,
@@ -125,8 +204,11 @@ export async function upsertCrmB2bCompany(body: Record<string, unknown>) {
       partner_type: body.partnerType || "corporate",
       email: body.email || null,
       phone: body.phone || null,
+      address: body.address || null,
       commercial_owner: body.commercialOwner || null,
       notes: body.notes || null,
+      commercial_terms: body.commercialTerms ?? {},
+      is_active: body.isActive !== false,
       updated_at: new Date().toISOString(),
     };
     if (body.id) {
@@ -134,7 +216,9 @@ export async function upsertCrmB2bCompany(body: Record<string, unknown>) {
         .from("crm_companies")
         .update(payload)
         .eq("id", body.id)
-        .select("*")
+        .select(
+          "*, billing_clients:crm_company_billing_clients(establishment_id, client_id, updated_at)",
+        )
         .single();
       if (error) throw error;
       return data as CrmB2bCompany;
@@ -142,7 +226,9 @@ export async function upsertCrmB2bCompany(body: Record<string, unknown>) {
     const { data, error } = await (supabase as any)
       .from("crm_companies")
       .insert(payload)
-      .select("*")
+      .select(
+        "*, billing_clients:crm_company_billing_clients(establishment_id, client_id, updated_at)",
+      )
       .single();
     if (error) throw error;
     return data as CrmB2bCompany;

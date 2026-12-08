@@ -51,6 +51,7 @@ import { ServiceFeeDialog } from "@/components/financial/ServiceFeeDialog";
 import { ClosingReport } from "@/components/financial/ClosingReport";
 import { OperatingFinancialReport } from "@/components/financial/OperatingFinancialReport";
 import { SalesBillingDashboard } from "@/components/financial/SalesBillingDashboard";
+import { CorporateBillingDashboard } from "@/components/financial/CorporateBillingDashboard";
 import { AccountsReceivableList } from "@/components/financial/AccountsReceivableList";
 import { AccountsPayableList } from "@/components/financial/AccountsPayableList";
 import { BankReconciliationDashboard } from "@/components/financial/BankReconciliationDashboard";
@@ -642,6 +643,7 @@ const Financial = () => {
           <Tabs value={activeFinancialTab} onValueChange={handleFinancialTabChange} className="space-y-4">
             <TabsList className="h-auto flex-wrap">
               <TabsTrigger value="faturamento_vendas">Faturamento de vendas</TabsTrigger>
+              <TabsTrigger value="faturamento_corporativo">Faturamento corporativo</TabsTrigger>
               <TabsTrigger value="reports">Relatórios</TabsTrigger>
               <TabsTrigger value="operacao">Operação</TabsTrigger>
               <TabsTrigger value="overview">Visão Geral</TabsTrigger>
@@ -658,6 +660,10 @@ const Financial = () => {
 
             <TabsContent value="faturamento_vendas" className="space-y-4">
               <SalesBillingDashboard />
+            </TabsContent>
+
+            <TabsContent value="faturamento_corporativo" className="space-y-4">
+              <CorporateBillingDashboard />
             </TabsContent>
 
             <TabsContent value="operacao" className="space-y-4">
