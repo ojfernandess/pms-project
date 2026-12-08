@@ -225,18 +225,22 @@ export function CrmCompanyBillingSheet({
                 </p>
               )}
 
-              {summaryQuery.isLoading ? (
+              {summaryQuery.isError ? (
+                <p className="text-sm text-destructive">
+                  {(summaryQuery.error as Error)?.message || "Não foi possível carregar o financeiro da empresa."}
+                </p>
+              ) : summaryQuery.isLoading ? (
                 <Loader2 className="h-6 w-6 animate-spin mx-auto" />
-              ) : summary ? (
+              ) : summaryQuery.isSuccess ? (
                 <>
                   <div className="grid grid-cols-2 gap-2">
-                    <CardStat label="Faturado" value={formatCurrency(Number(summary.total_billed || 0))} />
-                    <CardStat label="Recebido" value={formatCurrency(Number(summary.total_received || 0))} />
-                    <CardStat label="Pendente" value={formatCurrency(Number(summary.total_pending || 0))} />
-                    <CardStat label="Vencido" value={formatCurrency(Number(summary.total_overdue || 0))} />
+                    <CardStat label="Faturado" value={formatCurrency(Number(summary?.total_billed || 0))} />
+                    <CardStat label="Recebido" value={formatCurrency(Number(summary?.total_received || 0))} />
+                    <CardStat label="Pendente" value={formatCurrency(Number(summary?.total_pending || 0))} />
+                    <CardStat label="Vencido" value={formatCurrency(Number(summary?.total_overdue || 0))} />
                   </div>
                   <div className="flex items-center justify-between">
-                    <p className="text-sm font-medium">{summary.invoice_count || 0} título(s) em AR</p>
+                    <p className="text-sm font-medium">{summary?.invoice_count || 0} título(s) em AR</p>
                     <Button
                       type="button"
                       variant="ghost"
@@ -246,7 +250,7 @@ export function CrmCompanyBillingSheet({
                       <RefreshCw className="h-4 w-4" />
                     </Button>
                   </div>
-                  {(summary.recent_receivables?.length ?? 0) > 0 ? (
+                  {(summary?.recent_receivables?.length ?? 0) > 0 ? (
                     <Table>
                       <TableHeader>
                         <TableRow>
@@ -256,7 +260,7 @@ export function CrmCompanyBillingSheet({
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {summary.recent_receivables.map((row) => {
+                        {(summary?.recent_receivables ?? []).map((row) => {
                           const balance = Math.max(
                             0,
                             Number(row.amount || 0) - Number(row.paid_amount || 0),

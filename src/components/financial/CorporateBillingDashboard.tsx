@@ -126,7 +126,12 @@ export function CorporateBillingDashboard() {
         </div>
       </Card>
 
-      {dashboardQuery.isLoading ? (
+      {dashboardQuery.isError ? (
+        <Card className="p-6 text-sm text-destructive">
+          {(dashboardQuery.error as Error)?.message ||
+            "Não foi possível carregar o faturamento corporativo."}
+        </Card>
+      ) : dashboardQuery.isLoading ? (
         <div className="flex justify-center py-16">
           <Loader2 className="h-10 w-10 animate-spin text-muted-foreground" />
         </div>
@@ -211,7 +216,11 @@ export function CorporateBillingDashboard() {
             )}
           </Card>
         </>
-      ) : null}
+      ) : (
+        <Card className="p-6 text-sm text-muted-foreground text-center">
+          Nenhum dado retornado. Verifique o período ou se há reservas faturadas com empresa vinculada.
+        </Card>
+      )}
     </div>
   );
 }

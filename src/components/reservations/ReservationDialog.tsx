@@ -539,6 +539,12 @@ export const ReservationDialog = ({
       if (error) {
         console.error("Erro ao gravar faturamento da reserva:", error);
         toast.error("Reserva criada, mas não foi possível salvar o modo de faturamento.");
+        return;
+      }
+      const estId = getSelectedEstablishmentId();
+      if (isBilledReservationMode(billingMode) && crmCompanyId && estId) {
+        queryClient.invalidateQueries({ queryKey: ["crm-company-financial", crmCompanyId] });
+        queryClient.invalidateQueries({ queryKey: ["corporate-billing-dashboard", estId] });
       }
     } catch (e) {
       console.error(e);
