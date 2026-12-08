@@ -1,0 +1,14 @@
+---
+description: PMS usa Postgres próprio + Nest (myapi), não Supabase em produção
+alwaysApply: true
+---
+
+# Stack PMS — sem Supabase em runtime
+
+Leia e siga **docs/AGENTS_PMS_STACK.md** para detalhes.
+
+- **Produção:** PostgreSQL via `DATABASE_URL` (Easypanel/Dokploy/Docker), API **NestJS**, auth **JWT**, storage **Minio/local**, filas **Redis/BullMQ**.
+- **Não sugerir:** Supabase Dashboard, `supabase db push`, Supabase Auth/Storage/Edge como runtime de produção.
+- **Migrações SQL:** aplicar com `psql` ou `node` + `pg` no `DATABASE_URL` do backend; scripts em `supabase/migrations/` e `backend/scripts/migration/`.
+- **Frontend:** `supabase` em `src/integrations/supabase/` é cliente **Nest-compatible** (`VITE_PMS_API_URL`), não o projeto Supabase.cloud.
+- **RPCs:** função no Postgres **e** entrada em `backend/src/data/data.service.ts` (`RPCS`) quando o front usa `.rpc()`.

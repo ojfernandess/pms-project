@@ -1,5 +1,7 @@
 # Aplicar migração — Reserva Faturada (Postgres no deploy)
 
+> O PMS **não usa Supabase em produção**. Aplique estes `.sql` no Postgres de `DATABASE_URL`. Ver [docs/AGENTS_PMS_STACK.md](../../../docs/AGENTS_PMS_STACK.md).
+
 ## Automático
 
 No restart do backend, `docker-entrypoint.sh` executa `apply-reserva-faturada.sh` quando `RESERVA_FATURADA_MIGRATION_ON_START=true` (default).
@@ -12,6 +14,15 @@ export DATABASE_URL="postgresql://..."
 chmod +x ./scripts/migration/apply-reserva-faturada.sh
 ./scripts/migration/apply-reserva-faturada.sh "$(node ./scripts/print-database-url-libpq.mjs)"
 ```
+
+Um ficheiro isolado (ex. patch pós-deploy):
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
+  -f scripts/migration/reserva_faturada/20261208210000_sync_company_receivable_on_billed_reservation.sql
+```
+
+No Windows sem `psql`, ver exemplos em **docs/AGENTS_PMS_STACK.md**.
 
 ## API myapi
 
