@@ -45,8 +45,8 @@ BEGIN
   ),
   kpis AS (
     SELECT
-      COALESCE(SUM(ip.amount), 0)::numeric(14, 2) AS total_invoiced_period,
-      COALESCE(SUM(ip.paid_amount), 0)::numeric(14, 2) AS total_received_on_titles_period,
+      (SELECT COALESCE(SUM(amount), 0)::numeric(14, 2) FROM in_period) AS total_invoiced_period,
+      (SELECT COALESCE(SUM(paid_amount), 0)::numeric(14, 2) FROM in_period) AS total_received_on_titles_period,
       (SELECT COALESCE(SUM(GREATEST(0, amount - paid_amount)), 0)::numeric(14, 2) FROM titles) AS total_pending,
       (SELECT COALESCE(SUM(
         CASE WHEN status = 'overdue' OR (due_date < CURRENT_DATE AND GREATEST(0, amount - paid_amount) > 0.02)
