@@ -74,6 +74,7 @@ import {
   isCnpjNameSearch,
   resolveCrmBillingClientId,
   stripDocumentDigits,
+  escapeIlikePattern,
 } from "@/lib/billing/crmCompanyLookup";
 import {
   buildBillingDetailsPayload,
@@ -647,12 +648,13 @@ export const ReservationDialog = ({
   ]);
 
   const linkCrmCompanyToFinancial = useCallback((company: CrmB2bCompany) => {
-    const establishmentId = localStorage.getItem("selectedEstablishmentId");
+    const establishmentId =
+      selectedEstablishment?.id || localStorage.getItem("selectedEstablishmentId");
     setCrmCompanyId(company.id);
     setFinancialResponsibleData(financialDataFromCrmCompany(company));
     setFoundFinancialClientId(resolveCrmBillingClientId(company, establishmentId));
     setFinancialCrmCompanyMatches([]);
-  }, []);
+  }, [selectedEstablishment?.id]);
 
   const selectClientTypeCompany = useCallback(() => {
     setHasFinancialResponsible(true);
@@ -764,6 +766,8 @@ export const ReservationDialog = ({
   }, [guestData, financialResponsibleData, foundGuestClientId, foundFinancialClientId]);
 
   const applyCrmCompanyAsFinancialResponsible = useCallback((company: CrmB2bCompany) => {
+    const establishmentId =
+      selectedEstablishment?.id || localStorage.getItem("selectedEstablishmentId");
     const fin = financialDataFromCrmCompany(company);
     setHasFinancialResponsible(true);
     setFinancialResponsibleIsCompany(true);
@@ -789,21 +793,42 @@ export const ReservationDialog = ({
     setFinancialCrmCompanyMatches([]);
     setSearchStep("found");
     toast.success(`Empresa "${crmCompanyDisplayName(company)}" encontrada no CRM!`);
-  }, []);
+  }, [selectedEstablishment?.id]);
+
+  const resolveSearchEstablishmentId = useCallback((): string | null => {
+    const raw = selectedEstablishment?.id || localStorage.getItem("selectedEstablishmentId");
+    if (!raw || !isValidUuidForClientLookup(raw)) return null;
+    return String(raw).trim();
+  }, [selectedEstablishment?.id]);
 
   const queryClientsMatchingDocument = async (
     documentType: string,
     rawQuery: string,
     establishmentId: string | null,
   ) => {
-    let query = supabase.from("clients").select("*").eq("document_type", documentType);
-    if (establishmentId) {
-      query = query.eq("establishment_id", establishmentId);
-    }
+    const estabId =
+      establishmentId && isValidUuidForClientLookup(establishmentId) ? establishmentId : null;
 
     const broadCnpjSearch =
       documentType === "CNPJ" &&
       (isCnpjNameSearch(rawQuery) || stripDocumentDigits(rawQuery).length >= 8);
+
+    if (documentType === "CNPJ" && isCnpjNameSearch(rawQuery)) {
+      let query = supabase
+        .from("clients")
+        .select("*")
+        .eq("document_type", documentType)
+        .ilike("full_name", `%${escapeIlikePattern(rawQuery.trim())}%`);
+      if (estabId) query = query.eq("establishment_id", estabId);
+      const { data, error } = await query.order("created_at", { ascending: false }).limit(20);
+      if (error) throw error;
+      return data ?? [];
+    }
+
+    let query = supabase.from("clients").select("*").eq("document_type", documentType);
+    if (estabId) {
+      query = query.eq("establishment_id", estabId);
+    }
 
     if (broadCnpjSearch) {
       const { data, error } = await query.order("created_at", { ascending: false }).limit(150);
@@ -830,7 +855,7 @@ export const ReservationDialog = ({
       return;
     }
     const query = raw || nameQuery;
-    const establishmentId = localStorage.getItem("selectedEstablishmentId");
+    const establishmentId = resolveSearchEstablishmentId();
     try {
       setSearchingFinancialClient(true);
       setFinancialCrmCompanyMatches([]);
@@ -889,14 +914,20 @@ export const ReservationDialog = ({
     try {
       setSearchingInitialClient(true);
       setInitialCrmCompanyMatches([]);
-      const establishmentId = localStorage.getItem("selectedEstablishmentId");
+      const establishmentId = resolveSearchEstablishmentId();
       const doc = initialSearchDocument.trim();
 
-      const clients = await queryClientsMatchingDocument(
-        initialSearchDocumentType,
-        doc,
-        establishmentId,
-      );
+      let clients: Awaited<ReturnType<typeof queryClientsMatchingDocument>> = [];
+      try {
+        clients = await queryClientsMatchingDocument(
+          initialSearchDocumentType,
+          doc,
+          establishmentId,
+        );
+      } catch (clientQueryErr) {
+        console.warn("Busca em clients falhou, continuando com CRM:", clientQueryErr);
+        if (initialSearchDocumentType !== "CNPJ") throw clientQueryErr;
+      }
 
       if (clients.length > 1) {
         toast.warning(

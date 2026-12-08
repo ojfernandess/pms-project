@@ -6,8 +6,11 @@ export function stripDocumentDigits(value: string): string {
 
 /** Busca por razão social / nome fantasia (texto com letras). */
 export function isCnpjNameSearch(term: string): boolean {
-  const letters = term.replace(/[\d.\-/\\s]/g, "");
-  return /[a-zA-ZÀ-ú]/.test(letters);
+  return /[a-zA-ZÀ-ú]/.test(term);
+}
+
+export function escapeIlikePattern(term: string): string {
+  return term.replace(/[%_\\]/g, "\\$&");
 }
 
 export function filterCrmCompaniesForLookup(

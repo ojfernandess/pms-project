@@ -45,6 +45,7 @@ describe("crmCompanyLookup", () => {
   it("detects name search", () => {
     expect(isCnpjNameSearch("ABC Hotéis")).toBe(true);
     expect(isCnpjNameSearch("12.345.678/0001-99")).toBe(false);
+    expect(isCnpjNameSearch("12345678")).toBe(false);
   });
 
   it("filters CRM companies by CNPJ or name", () => {
