@@ -235,6 +235,11 @@ export const ReservationDialog = ({
   const [initialSearchDocumentType, setInitialSearchDocumentType] = useState("CPF");
   const [searchingInitialClient, setSearchingInitialClient] = useState(false);
   const [initialCrmCompanyMatches, setInitialCrmCompanyMatches] = useState<CrmB2bCompany[]>([]);
+  /** Responsável financeiro é pessoa jurídica (empresa CNPJ), hóspede separado. */
+  const [financialResponsibleIsCompany, setFinancialResponsibleIsCompany] = useState(false);
+  const [financialCrmCompanyMatches, setFinancialCrmCompanyMatches] = useState<CrmB2bCompany[]>([]);
+
+  const initialSearchIsCnpj = initialSearchDocumentType === "CNPJ";
 
   const [formData, setFormData] = useState({
     client_id: "",
@@ -641,10 +646,127 @@ export const ReservationDialog = ({
     formData.checkout_date,
   ]);
 
-  const applyCrmCompanyAsFinancialResponsible = useCallback((company: CrmB2bCompany) => {
+  const linkCrmCompanyToFinancial = useCallback((company: CrmB2bCompany) => {
     const establishmentId = localStorage.getItem("selectedEstablishmentId");
+    setCrmCompanyId(company.id);
+    setFinancialResponsibleData(financialDataFromCrmCompany(company));
+    setFoundFinancialClientId(resolveCrmBillingClientId(company, establishmentId));
+    setFinancialCrmCompanyMatches([]);
+  }, []);
+
+  const selectClientTypeCompany = useCallback(() => {
+    setHasFinancialResponsible(true);
+    setFinancialResponsibleIsCompany(true);
+    if (clientData.document_type === "CNPJ" && clientData.full_name) {
+      setFinancialResponsibleData({ ...clientData });
+      setFoundFinancialClientId(foundGuestClientId);
+    } else {
+      setFinancialResponsibleData((prev) => ({
+        ...prev,
+        document_type: "CNPJ",
+        document_number:
+          initialSearchDocumentType === "CNPJ" && !isCnpjNameSearch(initialSearchDocument)
+            ? initialSearchDocument
+            : prev.document_type === "CNPJ"
+              ? prev.document_number
+              : "",
+      }));
+    }
+    setGuestData({
+      full_name: "",
+      email: "",
+      phone: "",
+      document_number: "",
+      document_type: "CPF",
+    });
+    setFoundGuestClientId(null);
+    setClientData({
+      full_name: "",
+      email: "",
+      phone: "",
+      document_number: "",
+      document_type: "CPF",
+    });
+  }, [
+    initialSearchDocument,
+    initialSearchDocumentType,
+    clientData,
+    foundGuestClientId,
+  ]);
+
+  const selectClientTypePerson = useCallback(() => {
+    if (!financialResponsibleIsCompany && hasFinancialResponsible) return;
+    setFinancialResponsibleIsCompany(false);
+    setFinancialCrmCompanyMatches([]);
+    if (!financialResponsibleData.full_name && clientData.full_name) {
+      setFinancialResponsibleData({ ...clientData });
+      setFoundFinancialClientId(foundGuestClientId);
+      toast.info("Dados movidos para o responsável financeiro. Cadastre o hóspede abaixo.");
+    }
+    setClientData({
+      full_name: "",
+      email: "",
+      phone: "",
+      document_number: "",
+      document_type: "CPF",
+    });
+    setFoundGuestClientId(null);
+    setHasFinancialResponsible(true);
+  }, [
+    financialResponsibleIsCompany,
+    hasFinancialResponsible,
+    financialResponsibleData.full_name,
+    clientData,
+    foundGuestClientId,
+  ]);
+
+  const consolidateToUnifiedGuest = useCallback(() => {
+    let consolidatedData = {
+      full_name: "",
+      email: "",
+      phone: "",
+      document_number: "",
+      document_type: "CPF",
+    };
+    let consolidatedId: string | null = null;
+
+    if (guestData.full_name) {
+      consolidatedData = { ...guestData };
+      consolidatedId = foundGuestClientId;
+      toast.info("Dados do hóspede movidos para o cliente único.");
+    } else if (financialResponsibleData.full_name) {
+      consolidatedData = { ...financialResponsibleData };
+      consolidatedId = foundFinancialClientId;
+      toast.info("Dados do responsável financeiro movidos para o cliente único.");
+    }
+
+    setClientData(consolidatedData);
+    setFoundGuestClientId(consolidatedId);
+    setGuestData({
+      full_name: "",
+      email: "",
+      phone: "",
+      document_number: "",
+      document_type: "CPF",
+    });
+    setFinancialResponsibleData({
+      full_name: "",
+      email: "",
+      phone: "",
+      document_number: "",
+      document_type: "CPF",
+    });
+    setFoundFinancialClientId(null);
+    setFinancialResponsibleIsCompany(false);
+    setFinancialCrmCompanyMatches([]);
+    setCrmCompanyId("");
+    setHasFinancialResponsible(false);
+  }, [guestData, financialResponsibleData, foundGuestClientId, foundFinancialClientId]);
+
+  const applyCrmCompanyAsFinancialResponsible = useCallback((company: CrmB2bCompany) => {
     const fin = financialDataFromCrmCompany(company);
     setHasFinancialResponsible(true);
+    setFinancialResponsibleIsCompany(true);
     setFinancialResponsibleData(fin);
     setCrmCompanyId(company.id);
     setFoundFinancialClientId(resolveCrmBillingClientId(company, establishmentId));
@@ -664,6 +786,7 @@ export const ReservationDialog = ({
       document_type: "CPF",
     });
     setInitialCrmCompanyMatches([]);
+    setFinancialCrmCompanyMatches([]);
     setSearchStep("found");
     toast.success(`Empresa "${crmCompanyDisplayName(company)}" encontrada no CRM!`);
   }, []);
@@ -694,6 +817,57 @@ export const ReservationDialog = ({
       .limit(10);
     if (error) throw error;
     return data ?? [];
+  };
+
+  const searchFinancialCompany = async () => {
+    const raw = financialResponsibleData.document_number.trim();
+    const nameQuery = financialResponsibleData.full_name.trim();
+    const canSearch =
+      canSubmitDocumentSearch("CNPJ", raw) ||
+      (nameQuery.length >= 3 && isCnpjNameSearch(nameQuery));
+    if (!canSearch) {
+      toast.error("Informe CNPJ (8+ dígitos) ou nome da empresa (3+ letras)");
+      return;
+    }
+    const query = raw || nameQuery;
+    const establishmentId = localStorage.getItem("selectedEstablishmentId");
+    try {
+      setSearchingFinancialClient(true);
+      setFinancialCrmCompanyMatches([]);
+      const clients = await queryClientsMatchingDocument("CNPJ", query, establishmentId);
+      const crmHits = filterCrmCompaniesForLookup(crmB2bCompanies, query);
+      if (clients.length > 0) {
+        const c = clients[0];
+        setFinancialResponsibleData({
+          full_name: c.full_name || "",
+          email: c.email || "",
+          phone: c.phone || "",
+          document_number: c.document_number || "",
+          document_type: "CNPJ",
+        });
+        setFoundFinancialClientId(c.id);
+        if (crmHits.length === 1) setCrmCompanyId(crmHits[0].id);
+        toast.success(`Empresa "${c.full_name}" encontrada nos clientes do hotel.`);
+        return;
+      }
+      if (crmHits.length > 1) {
+        setFinancialCrmCompanyMatches(crmHits);
+        toast.info("Várias empresas no CRM — selecione uma.");
+        return;
+      }
+      if (crmHits.length === 1) {
+        linkCrmCompanyToFinancial(crmHits[0]);
+        toast.success(`Empresa "${crmCompanyDisplayName(crmHits[0])}" encontrada no CRM!`);
+        return;
+      }
+      toast.info("Empresa não encontrada. Preencha os dados para cadastro.");
+      setFoundFinancialClientId(null);
+    } catch (e) {
+      console.error(e);
+      toast.error("Erro ao buscar empresa");
+    } finally {
+      setSearchingFinancialClient(false);
+    }
   };
 
   // Função para busca inicial de cliente
@@ -932,6 +1106,8 @@ export const ReservationDialog = ({
         document_type: "CPF",
       });
       setHasFinancialResponsible(false);
+      setFinancialResponsibleIsCompany(false);
+      setFinancialCrmCompanyMatches([]);
       resetBillingForm();
       setCreateNewClient(true); // Sempre em modo de cadastro
       setFoundFinancialClientId(null);
@@ -1231,6 +1407,9 @@ export const ReservationDialog = ({
                   setFoundGuestClientId(String(data.guest_id));
                 }
 
+                setFinancialResponsibleIsCompany(
+                  (clientData.document_type || "") === "CNPJ" || Boolean(billingRow.crm_company_id),
+                );
                 setHasFinancialResponsible(true);
                 setClientData({
                   full_name: guestClientData?.full_name || "",
@@ -1548,14 +1727,27 @@ export const ReservationDialog = ({
 
       if (needsDistinctGuest) {
         if (!isBilledReservationMode(billingMode)) {
-        // Validar dados do responsável financeiro
-        if (!financialResponsibleData.full_name || !financialResponsibleData.email || !financialResponsibleData.phone) {
+        if (financialResponsibleIsCompany) {
+          if (!financialResponsibleData.full_name?.trim()) {
+            toast.error("Informe a razão social ou nome fantasia da empresa");
+            setLoading(false);
+            return;
+          }
+          if (stripDocumentDigits(financialResponsibleData.document_number).length < 14) {
+            toast.error("Informe um CNPJ válido da empresa");
+            setLoading(false);
+            return;
+          }
+        } else if (
+          !financialResponsibleData.full_name ||
+          !financialResponsibleData.email ||
+          !financialResponsibleData.phone
+        ) {
           toast.error("Dados do responsável financeiro são obrigatórios (Nome, Email e Telefone)");
           setLoading(false);
           return;
         }
 
-        // Validar dados do hóspede
         if (!guestData.full_name) {
           toast.error("Nome do hóspede é obrigatório");
           setLoading(false);
@@ -1564,8 +1756,18 @@ export const ReservationDialog = ({
 
         setCreatingClient(true);
 
-        // Responsável Financeiro: Usar existente se encontrado, senão criar
         let financialClientId = foundFinancialClientId;
+        if (financialResponsibleIsCompany && crmCompanyId && establishmentId && !financialClientId) {
+          try {
+            const synced = await syncCrmCompanyBillingClient(crmCompanyId, establishmentId);
+            financialClientId = synced.clientId;
+            setFoundFinancialClientId(synced.clientId);
+          } catch (syncErr) {
+            console.warn("Sync CRM billing client:", syncErr);
+          }
+        }
+
+        // Responsável Financeiro: Usar existente se encontrado, senão criar
         if (!financialClientId) {
           const { data: financialClient, error: financialError } = await supabase
             .from("clients")
@@ -3063,8 +3265,10 @@ export const ReservationDialog = ({
                                 setSearchStep("initial");
                                 setInitialSearchDocument("");
                                 setInitialCrmCompanyMatches([]);
+                                setFinancialCrmCompanyMatches([]);
                                 setFoundGuestClientId(null);
                                 setCrmCompanyId("");
+                                setFinancialResponsibleIsCompany(false);
                                 setHasFinancialResponsible(false);
                                 setFinancialResponsibleData({
                                   full_name: "",
@@ -3098,91 +3302,44 @@ export const ReservationDialog = ({
                             name="clientType"
                             checked={!hasFinancialResponsible}
                             onChange={() => {
-                            if (hasFinancialResponsible) {
-                              // Ao voltar para modo simples, consolidar dados
-                              let consolidatedData = { full_name: "", email: "", phone: "", document_number: "", document_type: "CPF" };
-                              let consolidatedId = null;
-                              
-                              // Priorizar dados do hóspede se existirem
-                              if (guestData.full_name) {
-                                consolidatedData = { ...guestData };
-                                consolidatedId = foundGuestClientId;
-                                toast.info("Dados do hóspede movidos para o cliente único.");
-                              } else if (financialResponsibleData.full_name) {
-                                // Se não houver hóspede, usar dados do responsável financeiro
-                                consolidatedData = { ...financialResponsibleData };
-                                consolidatedId = foundFinancialClientId;
-                                toast.info("Dados do responsável financeiro movidos para o cliente único.");
-                              }
-                              
-                              // Atualizar clientData e limpar os outros estados
-                              setClientData(consolidatedData);
-                              setFoundGuestClientId(consolidatedId);
-                              
-                              // Limpar estados do modo duplo
-                              setGuestData({
-                                full_name: "",
-                                email: "",
-                                phone: "",
-                                document_number: "",
-                                document_type: "CPF",
-                              });
-                              setFinancialResponsibleData({
-                                full_name: "",
-                                email: "",
-                                phone: "",
-                                document_number: "",
-                                document_type: "CPF",
-                              });
-                              setFoundFinancialClientId(null);
-                            }
-                            setHasFinancialResponsible(false);
-                          }}
-                          className="h-4 w-4"
-                        />
-                        <Label htmlFor="guest_only" className="font-normal cursor-pointer">
-                          Hóspede é o responsável financeiro
-                        </Label>
+                              if (hasFinancialResponsible) consolidateToUnifiedGuest();
+                              else setHasFinancialResponsible(false);
+                            }}
+                            className="h-4 w-4"
+                          />
+                          <Label htmlFor="guest_only" className="font-normal cursor-pointer">
+                            Hóspede é o responsável financeiro
+                          </Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <input
+                            type="radio"
+                            id="has_financial"
+                            name="clientType"
+                            checked={hasFinancialResponsible && !financialResponsibleIsCompany}
+                            onChange={() => selectClientTypePerson()}
+                            className="h-4 w-4"
+                          />
+                          <Label htmlFor="has_financial" className="font-normal cursor-pointer">
+                            Responsável financeiro diferente do hóspede (pessoa física)
+                          </Label>
+                        </div>
+                        {initialSearchIsCnpj ? (
+                          <div className="flex items-center space-x-2">
+                            <input
+                              type="radio"
+                              id="company_cnpj"
+                              name="clientType"
+                              checked={hasFinancialResponsible && financialResponsibleIsCompany}
+                              onChange={() => selectClientTypeCompany()}
+                              className="h-4 w-4"
+                            />
+                            <Label htmlFor="company_cnpj" className="font-normal cursor-pointer">
+                              Empresa (CNPJ) como responsável financeiro
+                            </Label>
+                          </div>
+                        ) : null}
                       </div>
-                      <div className="flex items-center space-x-2">
-                        <input
-                          type="radio"
-                          id="has_financial"
-                          name="clientType"
-                          checked={hasFinancialResponsible}
-                          onChange={() => {
-                            if (!hasFinancialResponsible) {
-                              // Mudando de modo simples para modo duplo
-                              // Verificar se financialResponsibleData já tem dados (evitar duplicação)
-                              if (!financialResponsibleData.full_name && clientData.full_name) {
-                                // Mover dados do clientData para financialResponsibleData
-                                setFinancialResponsibleData({ ...clientData });
-                                setFoundFinancialClientId(foundGuestClientId);
-                                toast.info("Dados do cliente encontrado movidos para Responsável Financeiro. Cadastre o hóspede abaixo.");
-                              } else if (financialResponsibleData.full_name || guestData.full_name) {
-                                // Já tem dados no modo duplo, apenas avisar
-                                toast.info("Modo alterado para responsável financeiro diferente.");
-                              }
-                              
-                              // Limpar clientData para evitar confusão
-                        setClientData({
-                          full_name: "",
-                          email: "",
-                          phone: "",
-                          document_number: "",
-                          document_type: "CPF",
-                        });
-                              setFoundGuestClientId(null);
-                      }
-                            setHasFinancialResponsible(true);
-                    }}
-                          className="h-4 w-4"
-                  />
-                        <Label htmlFor="has_financial" className="font-normal cursor-pointer">
-                          Responsável financeiro diferente do hóspede
-                  </Label>
-                </div>
-              </div>
                     </div>
                   )}
 
@@ -3191,14 +3348,146 @@ export const ReservationDialog = ({
                     <div className="space-y-3 border-l-4 border-orange-500 pl-4 bg-orange-50/50 py-3 rounded-r">
                       <div>
                         <Label className="text-base font-semibold text-orange-900">
-                          Responsável Financeiro
+                          {financialResponsibleIsCompany
+                            ? "Empresa (responsável financeiro)"
+                            : "Responsável Financeiro"}
                         </Label>
                         <p className="text-xs text-slate-600 mt-1">
-                          {foundFinancialClientId 
-                            ? "Dados do responsável financeiro (já cadastrado)"
-                            : "Pessoa responsável pelo pagamento da reserva"}
+                          {financialResponsibleIsCompany
+                            ? "Pessoa jurídica que pagará a reserva; o hóspede é cadastrado abaixo."
+                            : foundFinancialClientId
+                              ? "Dados do responsável financeiro (já cadastrado)"
+                              : "Pessoa responsável pelo pagamento da reserva"}
                         </p>
                   </div>
+                  {financialResponsibleIsCompany ? (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="col-span-2">
+                        <Label>Empresa no CRM</Label>
+                        <Select
+                          value={crmCompanyId || ""}
+                          onValueChange={(id) => {
+                            const company = crmB2bCompanies.find((c) => c.id === id);
+                            if (company) linkCrmCompanyToFinancial(company);
+                          }}
+                          disabled={reservationId ? !isEditMode : false}
+                        >
+                          <SelectTrigger>
+                            <SelectValue placeholder="Selecione ou busque pelo CNPJ abaixo" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {crmB2bCompanies
+                              .filter((c) => c.is_active !== false)
+                              .map((c) => (
+                                <SelectItem key={c.id} value={c.id}>
+                                  {crmCompanyDisplayName(c)}
+                                  {c.document_number ? ` — ${c.document_number}` : ""}
+                                </SelectItem>
+                              ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="col-span-2">
+                        <Label htmlFor="financial_company_name">
+                          Razão social / Nome fantasia *{" "}
+                          {foundFinancialClientId && (
+                            <span className="text-green-600 ml-2">✓ Cadastrado</span>
+                          )}
+                        </Label>
+                        <Input
+                          id="financial_company_name"
+                          value={financialResponsibleData.full_name}
+                          onChange={(e) =>
+                            setFinancialResponsibleData({
+                              ...financialResponsibleData,
+                              full_name: e.target.value,
+                            })
+                          }
+                          placeholder="Nome da empresa"
+                          disabled={reservationId ? !isEditMode : false}
+                        />
+                      </div>
+                      <div className="col-span-2">
+                        <Label htmlFor="financial_company_cnpj">CNPJ *</Label>
+                        <div className="flex gap-2">
+                          <Input
+                            id="financial_company_cnpj"
+                            value={financialResponsibleData.document_number}
+                            onChange={(e) => {
+                              let value = e.target.value;
+                              if (!isCnpjNameSearch(value)) value = formatCNPJ(value);
+                              setFinancialResponsibleData({
+                                ...financialResponsibleData,
+                                document_type: "CNPJ",
+                                document_number: value,
+                              });
+                              setFoundFinancialClientId(null);
+                              setFinancialCrmCompanyMatches([]);
+                            }}
+                            placeholder="CNPJ ou nome para buscar no CRM"
+                            disabled={reservationId ? !isEditMode : false}
+                          />
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            onClick={() => void searchFinancialCompany()}
+                            disabled={searchingFinancialClient || (reservationId ? !isEditMode : false)}
+                          >
+                            {searchingFinancialClient ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              "Buscar"
+                            )}
+                          </Button>
+                        </div>
+                        {financialCrmCompanyMatches.length > 0 ? (
+                          <ul className="mt-2 space-y-1 max-h-32 overflow-y-auto">
+                            {financialCrmCompanyMatches.map((company) => (
+                              <li key={company.id}>
+                                <button
+                                  type="button"
+                                  className="w-full text-left text-sm rounded border px-2 py-1.5 hover:bg-indigo-50"
+                                  onClick={() => linkCrmCompanyToFinancial(company)}
+                                >
+                                  <Building2 className="inline h-3.5 w-3.5 mr-1 text-indigo-600" />
+                                  {crmCompanyDisplayName(company)}
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                      <div>
+                        <Label htmlFor="financial_company_email">Email</Label>
+                        <Input
+                          id="financial_company_email"
+                          type="email"
+                          value={financialResponsibleData.email}
+                          onChange={(e) =>
+                            setFinancialResponsibleData({
+                              ...financialResponsibleData,
+                              email: e.target.value,
+                            })
+                          }
+                          disabled={reservationId ? !isEditMode : false}
+                        />
+                      </div>
+                      <div>
+                        <Label htmlFor="financial_company_phone">Telefone</Label>
+                        <Input
+                          id="financial_company_phone"
+                          value={financialResponsibleData.phone}
+                          onChange={(e) =>
+                            setFinancialResponsibleData({
+                              ...financialResponsibleData,
+                              phone: e.target.value,
+                            })
+                          }
+                          disabled={reservationId ? !isEditMode : false}
+                        />
+                      </div>
+                    </div>
+                  ) : (
                   <div className="grid grid-cols-2 gap-3">
                     <div className="col-span-2">
                           <Label htmlFor="financial_full_name">
@@ -3272,6 +3561,7 @@ export const ReservationDialog = ({
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value="CPF">CPF</SelectItem>
+                          <SelectItem value="CNPJ">CNPJ</SelectItem>
                           <SelectItem value="RG">RG</SelectItem>
                           <SelectItem value="Passaporte">Passaporte</SelectItem>
                           <SelectItem value="CNH">CNH</SelectItem>
@@ -3322,11 +3612,12 @@ export const ReservationDialog = ({
                           )}
                     </div>
                   </div>
+                  )}
                 </div>
                   )}
 
                   {/* Ícone de troca centralizado */}
-                  {hasFinancialResponsible && (
+                  {hasFinancialResponsible && !financialResponsibleIsCompany && (
                     <div className="flex justify-center my-2">
                       <Button
                         type="button"
@@ -3580,7 +3871,12 @@ export const ReservationDialog = ({
                               id="guest_only_new"
                               name="clientType_new"
                               checked={!hasFinancialResponsible}
-                              onChange={() => setHasFinancialResponsible(false)}
+                              onChange={() => {
+                                setFinancialResponsibleIsCompany(false);
+                                setFinancialCrmCompanyMatches([]);
+                                setCrmCompanyId("");
+                                setHasFinancialResponsible(false);
+                              }}
                               className="h-4 w-4"
                             />
                             <Label htmlFor="guest_only_new" className="font-normal cursor-pointer">
@@ -3592,14 +3888,29 @@ export const ReservationDialog = ({
                               type="radio"
                               id="has_financial_new"
                               name="clientType_new"
-                              checked={hasFinancialResponsible}
-                              onChange={() => setHasFinancialResponsible(true)}
+                              checked={hasFinancialResponsible && !financialResponsibleIsCompany}
+                              onChange={() => selectClientTypePerson()}
                               className="h-4 w-4"
                             />
                             <Label htmlFor="has_financial_new" className="font-normal cursor-pointer">
-                              Responsável financeiro diferente do hóspede
+                              Responsável financeiro diferente do hóspede (pessoa física)
                             </Label>
                           </div>
+                          {initialSearchIsCnpj ? (
+                            <div className="flex items-center space-x-2">
+                              <input
+                                type="radio"
+                                id="company_cnpj_new"
+                                name="clientType_new"
+                                checked={hasFinancialResponsible && financialResponsibleIsCompany}
+                                onChange={() => selectClientTypeCompany()}
+                                className="h-4 w-4"
+                              />
+                              <Label htmlFor="company_cnpj_new" className="font-normal cursor-pointer">
+                                Empresa (CNPJ) como responsável financeiro
+                              </Label>
+                            </div>
+                          ) : null}
                         </div>
                       </div>
 
@@ -3609,12 +3920,104 @@ export const ReservationDialog = ({
                         <div className="space-y-3 border-l-4 border-orange-500 pl-4 bg-orange-50/50 py-3 rounded-r">
                           <div>
                             <Label className="text-base font-semibold text-orange-900">
-                              Responsável Financeiro
+                              {financialResponsibleIsCompany
+                                ? "Empresa (responsável financeiro)"
+                                : "Responsável Financeiro"}
                             </Label>
                             <p className="text-xs text-slate-600 mt-1">
-                              Pessoa responsável pelo pagamento da reserva
+                              {financialResponsibleIsCompany
+                                ? "Pessoa jurídica que pagará a reserva."
+                                : "Pessoa responsável pelo pagamento da reserva"}
                             </p>
                           </div>
+                          {financialResponsibleIsCompany ? (
+                            <div className="grid grid-cols-2 gap-3">
+                              <div className="col-span-2">
+                                <Label>Empresa no CRM</Label>
+                                <Select
+                                  value={crmCompanyId || ""}
+                                  onValueChange={(id) => {
+                                    const company = crmB2bCompanies.find((c) => c.id === id);
+                                    if (company) linkCrmCompanyToFinancial(company);
+                                  }}
+                                >
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="Selecione ou busque pelo CNPJ" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {crmB2bCompanies
+                                      .filter((c) => c.is_active !== false)
+                                      .map((c) => (
+                                        <SelectItem key={c.id} value={c.id}>
+                                          {crmCompanyDisplayName(c)}
+                                        </SelectItem>
+                                      ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                              <div className="col-span-2">
+                                <Label htmlFor="financial_company_name_new">Razão social / Nome fantasia *</Label>
+                                <Input
+                                  id="financial_company_name_new"
+                                  value={financialResponsibleData.full_name}
+                                  onChange={(e) =>
+                                    setFinancialResponsibleData({
+                                      ...financialResponsibleData,
+                                      full_name: e.target.value,
+                                    })
+                                  }
+                                />
+                              </div>
+                              <div className="col-span-2">
+                                <Label htmlFor="financial_company_cnpj_new">CNPJ *</Label>
+                                <div className="flex gap-2">
+                                  <Input
+                                    id="financial_company_cnpj_new"
+                                    value={financialResponsibleData.document_number}
+                                    onChange={(e) => {
+                                      let value = e.target.value;
+                                      if (!isCnpjNameSearch(value)) value = formatCNPJ(value);
+                                      setFinancialResponsibleData({
+                                        ...financialResponsibleData,
+                                        document_type: "CNPJ",
+                                        document_number: value,
+                                      });
+                                    }}
+                                  />
+                                  <Button type="button" variant="secondary" onClick={() => void searchFinancialCompany()}>
+                                    Buscar
+                                  </Button>
+                                </div>
+                              </div>
+                              <div>
+                                <Label htmlFor="financial_company_email_new">Email</Label>
+                                <Input
+                                  id="financial_company_email_new"
+                                  type="email"
+                                  value={financialResponsibleData.email}
+                                  onChange={(e) =>
+                                    setFinancialResponsibleData({
+                                      ...financialResponsibleData,
+                                      email: e.target.value,
+                                    })
+                                  }
+                                />
+                              </div>
+                              <div>
+                                <Label htmlFor="financial_company_phone_new">Telefone</Label>
+                                <Input
+                                  id="financial_company_phone_new"
+                                  value={financialResponsibleData.phone}
+                                  onChange={(e) =>
+                                    setFinancialResponsibleData({
+                                      ...financialResponsibleData,
+                                      phone: e.target.value,
+                                    })
+                                  }
+                                />
+                              </div>
+                            </div>
+                          ) : (
                           <div className="grid grid-cols-2 gap-3">
                             <div className="col-span-2">
                               <Label htmlFor="financial_full_name_new">Nome Completo *</Label>
@@ -3713,11 +4116,12 @@ export const ReservationDialog = ({
                               )}
                             </div>
                           </div>
+                          )}
                         </div>
                       )}
 
                       {/* Ícone de troca centralizado */}
-                      {hasFinancialResponsible && (
+                      {hasFinancialResponsible && !financialResponsibleIsCompany && (
                         <div className="flex justify-center my-2">
                           <Button
                             type="button"
