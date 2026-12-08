@@ -136,6 +136,15 @@ if [ "${CRM_MIGRATION_ON_START:-true}" = "true" ] \
     || echo "WARN: apply-crm.sh falhou" >&2
 fi
 
+# Reserva Faturada (fases 1–5): colunas, RPCs, fatura consolidada, dashboard
+if [ "${RESERVA_FATURADA_MIGRATION_ON_START:-true}" = "true" ] \
+  && [ -n "$PSQL_DATABASE_URL" ] \
+  && [ -f ./scripts/migration/apply-reserva-faturada.sh ]; then
+  chmod +x ./scripts/migration/apply-reserva-faturada.sh 2>/dev/null || true
+  ./scripts/migration/apply-reserva-faturada.sh "$PSQL_DATABASE_URL" \
+    || echo "WARN: apply-reserva-faturada.sh falhou" >&2
+fi
+
 # Import/Export reservas: external_pms_code + jobs
 if [ -n "$PSQL_DATABASE_URL" ] && [ -f ./scripts/migration/reservation_import_export.sql ]; then
   psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 -f ./scripts/migration/reservation_import_export.sql \

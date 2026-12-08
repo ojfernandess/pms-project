@@ -280,21 +280,18 @@ export class CrmAutomationsService {
 
     if (action.type === "enqueue_outbox") {
       const key = `auto:${action.event_type}:${payload.reservation_id || payload.client_id || Date.now()}`;
-      try {
-        await this.prisma.crm_outbox_events.create({
-          data: {
-            company_id: companyId,
-            event_type: action.event_type,
-            payload: payload as Prisma.InputJsonValue,
-            idempotency_key: key,
-          },
-        });
-      } catch (err) {
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-          return { deduped: true };
-        }
-        throw err;
-      }
+      await this.prisma.crm_outbox_events.upsert({
+        where: { idempotency_key: key },
+        create: {
+          company_id: companyId,
+          event_type: action.event_type,
+          payload: payload as Prisma.InputJsonValue,
+          idempotency_key: key,
+        },
+        update: {
+          payload: payload as Prisma.InputJsonValue,
+        },
+      });
       return { enqueued: action.event_type };
     }
 

@@ -603,26 +603,21 @@ export class CrmService {
       companyId = est?.company_id ?? null;
     }
 
-    let event;
-    try {
-      event = await this.prisma.crm_outbox_events.create({
-        data: {
-          company_id: companyId,
-          establishment_id: input.establishmentId || null,
-          event_type: input.eventType,
-          payload: (input.payload ?? {}) as Prisma.InputJsonValue,
-          idempotency_key: input.idempotencyKey,
-        },
-      });
-    } catch (err) {
-      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
-        event = await this.prisma.crm_outbox_events.findUnique({
-          where: { idempotency_key: input.idempotencyKey },
-        });
-      } else {
-        throw err;
-      }
-    }
+    const event = await this.prisma.crm_outbox_events.upsert({
+      where: { idempotency_key: input.idempotencyKey },
+      create: {
+        company_id: companyId,
+        establishment_id: input.establishmentId || null,
+        event_type: input.eventType,
+        payload: (input.payload ?? {}) as Prisma.InputJsonValue,
+        idempotency_key: input.idempotencyKey,
+      },
+      update: {
+        payload: (input.payload ?? {}) as Prisma.InputJsonValue,
+        company_id: companyId ?? undefined,
+        establishment_id: input.establishmentId || null,
+      },
+    });
 
     // Processa na hora (não depende de cron) para motor/staff verem o contato imediatamente
     if (event?.id && !event.processed_at) {
