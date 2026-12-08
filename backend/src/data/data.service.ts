@@ -58,6 +58,7 @@ const RPCS = new Set([
   "set_company_api_credentials_active",
   "spawn_due_recurring_payables",
   "sync_crm_company_billing_client",
+  "sync_billed_reservation_company_receivable",
   "sync_rate_inventory_from_reservations",
   "test_expired_preregistrations",
   "transfer_reservation_to_receivable",

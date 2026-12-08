@@ -541,6 +541,15 @@ export const ReservationDialog = ({
         toast.error("Reserva criada, mas não foi possível salvar o modo de faturamento.");
         return;
       }
+      if (isBilledReservationMode(billingMode) && crmCompanyId) {
+        const { error: syncArError } = await supabase.rpc("sync_billed_reservation_company_receivable", {
+          p_reservation_id: reservationId,
+          p_finalize: false,
+        });
+        if (syncArError) {
+          console.warn("Sync AR empresa:", syncArError);
+        }
+      }
       const estId = getSelectedEstablishmentId();
       if (isBilledReservationMode(billingMode) && crmCompanyId && estId) {
         queryClient.invalidateQueries({ queryKey: ["crm-company-financial", crmCompanyId] });
