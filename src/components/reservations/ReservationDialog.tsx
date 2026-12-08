@@ -168,6 +168,7 @@ export const ReservationDialog = ({
   const { settings: hotelSettings } = useHotelSettings();
   const { ratePlans } = useRateSystem();
   const { canDelete, canBilled } = usePermissions();
+  const [isEditMode, setIsEditMode] = useState(false);
   const canShowBillingSection = canBilled("read") || canBilled("create") || canBilled("update");
   const canEditBillingFields =
     reservationId && isEditMode ? canBilled("update") : canBilled("create");
@@ -287,9 +288,6 @@ export const ReservationDialog = ({
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
   const [currentReservation, setCurrentReservation] = useState<any | null>(null);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
-  
-  // Estado para controlar se está em modo de edição ou visualização
-  const [isEditMode, setIsEditMode] = useState(false);
 
   const loadRoomsForReservation = useCallback(
     async (
