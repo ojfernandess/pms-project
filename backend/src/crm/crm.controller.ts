@@ -7,7 +7,7 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
-import { IsInt, IsOptional, IsString, IsUUID, Max, Min } from "class-validator";
+import { Allow, IsInt, IsOptional, IsString, IsUUID, Max, Min } from "class-validator";
 import { Type } from "class-transformer";
 import { SessionUser } from "../auth/auth.service";
 import { CurrentUser } from "../auth/current-user.decorator";
@@ -129,6 +129,7 @@ class OutboxBody {
   @IsString()
   eventType!: string;
 
+  @Allow()
   payload!: unknown;
 
   @IsString()
