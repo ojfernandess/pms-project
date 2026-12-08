@@ -35,6 +35,7 @@ export class SchemaReadinessService implements OnModuleInit {
       await this.applyPublicReservationServiceFeeToggleColumns();
       await this.applyPlatformCustomDomainsTable();
       await this.applyRoomCategoryPublicPricingPlanColumns();
+      await this.applyPaymentsIsRefundColumn();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Validacao de schema falhou: ${message}`);
@@ -127,6 +128,29 @@ export class SchemaReadinessService implements OnModuleInit {
       this.logger.warn(
         `Não foi possível garantir colunas public_pricing_plan_* em room_categories: ${message}`,
       );
+    }
+  }
+
+  /** Marca lançamentos de estorno (Data API / SELECT explícito). */
+  private async applyPaymentsIsRefundColumn(): Promise<void> {
+    if (!this.schemaReady) return;
+    try {
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.payments
+        ADD COLUMN IF NOT EXISTS is_refund boolean NOT NULL DEFAULT false
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        UPDATE public.payments
+        SET is_refund = true
+        WHERE is_refund = false
+          AND (
+            notes ~* '^\\[REFUND'
+            OR amount < 0
+          )
+      `);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Não foi possível garantir payments.is_refund: ${message}`);
     }
   }
 

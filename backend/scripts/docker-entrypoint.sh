@@ -153,6 +153,12 @@ if [ -n "$PSQL_DATABASE_URL" ] && [ -f ./scripts/migration/ota_channels_building
     || echo "WARN: ota_channels_building_multi.sql falhou" >&2
 fi
 
+# Pagamentos: flag is_refund para estornos (Data API)
+if [ -n "$PSQL_DATABASE_URL" ] && [ -f ./scripts/migration/payments_is_refund.sql ]; then
+  psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 -f ./scripts/migration/payments_is_refund.sql \
+    || echo "WARN: payments_is_refund.sql falhou" >&2
+fi
+
 # Financeiro: previsão OTA, portadores e comissões em hotel_settings
 if [ -n "$PSQL_DATABASE_URL" ] && [ -f ./scripts/migration/hotel_settings_ota_financial_config.sql ]; then
   psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 -f ./scripts/migration/hotel_settings_ota_financial_config.sql \

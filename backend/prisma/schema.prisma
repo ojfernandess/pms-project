@@ -2648,6 +2648,7 @@ model payments {
   payment_type_id        String?                  @db.Uuid
   establishment_id       String?                  @db.Uuid
   installments           Int                      @default(1)
+  is_refund              Boolean                  @default(false)
   bank_reconciliation    bank_reconciliation[]
   cash_flow_transactions cash_flow_transactions[]
   financial_refunds      financial_refunds[]

@@ -58,7 +58,7 @@ function attachRealtime(establishmentId: string, queryClient: QueryClient) {
           if (reservationId) {
             const { data: payments } = await supabase
               .from("payments")
-              .select("amount, notes, is_refund")
+              .select("amount, notes")
               .eq("reservation_id", reservationId);
 
             const totalPaid = netPaymentsTotal(payments || []);
