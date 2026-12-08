@@ -64,9 +64,11 @@ BEGIN
     ELSE
       v_details := v_details || jsonb_build_object(
         'company_billing_status', 'nothing_to_invoice',
-        'company_portion', COALESCE(v_company_amt, 0),
-        'transferred_at', CASE WHEN p_finalize THEN NOW() ELSE v_details ->> 'transferred_at' END
+        'company_portion', COALESCE(v_company_amt, 0)
       );
+      IF p_finalize THEN
+        v_details := v_details || jsonb_build_object('transferred_at', to_jsonb(NOW()));
+      END IF;
       UPDATE public.reservations
       SET billing_details = v_details, updated_at = NOW()
       WHERE id = v_res.id;
@@ -197,9 +199,11 @@ BEGIN
   v_details := v_details || jsonb_build_object(
     'company_receivable_id', v_ar_id,
     'company_billing_status', v_billing_status,
-    'company_portion', v_company_amt,
-    'transferred_at', CASE WHEN p_finalize THEN NOW() ELSE COALESCE(v_details ->> 'transferred_at', NULL) END
+    'company_portion', v_company_amt
   );
+  IF p_finalize THEN
+    v_details := v_details || jsonb_build_object('transferred_at', to_jsonb(NOW()));
+  END IF;
 
   UPDATE public.reservations
   SET billing_details = v_details,

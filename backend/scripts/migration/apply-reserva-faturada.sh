@@ -24,7 +24,8 @@ for f in \
   20261208170000_reserva_faturada_phase5_dashboard_permissions.sql \
   20261208201500_fix_corporate_billing_dashboard_kpis.sql \
   20261208210000_sync_company_receivable_on_billed_reservation.sql \
-  20261208220000_billed_reservation_receivable_trigger.sql
+  20261208220000_billed_reservation_receivable_trigger.sql \
+  20261208223000_fix_sync_company_receivable_transferred_at.sql
 do
   path="$MIG_DIR/$f"
   if [ ! -f "$path" ]; then
