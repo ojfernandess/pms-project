@@ -3,6 +3,11 @@ import { Injectable, OnModuleInit } from "@nestjs/common";
 import { Queue } from "bullmq";
 import { CRM_QUEUE } from "../queues/queue.constants";
 
+/** BullMQ rejects custom job IDs containing `:`. */
+function crmQueueJobId(...parts: string[]): string {
+  return parts.map((p) => p.replace(/:/g, "_")).join("_");
+}
+
 @Injectable()
 export class CrmCampaignQueueService implements OnModuleInit {
   constructor(@InjectQueue(CRM_QUEUE) private readonly queue: Queue) {}
@@ -21,7 +26,7 @@ export class CrmCampaignQueueService implements OnModuleInit {
       "campaign.send",
       { campaignId, requestedAt: new Date().toISOString() },
       {
-        jobId: `crm-campaign-send:${campaignId}:${Date.now()}`,
+        jobId: crmQueueJobId("crm-campaign-send", campaignId, String(Date.now())),
         removeOnComplete: 100,
         removeOnFail: 200,
         attempts: 3,
@@ -35,7 +40,7 @@ export class CrmCampaignQueueService implements OnModuleInit {
       "automation.run",
       { runId, requestedAt: new Date().toISOString() },
       {
-        jobId: `crm-automation-run:${runId}`,
+        jobId: crmQueueJobId("crm-automation-run", runId),
         removeOnComplete: 100,
         removeOnFail: 200,
         attempts: 3,
