@@ -71,4 +71,32 @@ describe("allocateReservationPayments", () => {
     expect(feesPaid["fee-clean"] ?? 0).toBe(0);
     expect(feesPaid["fee-parking"] ?? 0).toBe(0);
   });
+
+  it("estorno com [REFUND:id] restaura saldo pendente no componente do pagamento original", () => {
+    const paymentId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    const payments = [
+      {
+        id: paymentId,
+        amount: 150,
+        notes: "[COMPONENT:base]",
+        created_at: "2025-01-02T12:00:00Z",
+      },
+      {
+        amount: -150,
+        notes: `[REFUND:${paymentId}] Estorno`,
+        created_at: "2025-01-03T12:00:00Z",
+      },
+    ];
+
+    const { remainingForBase } = allocateReservationPayments({
+      payments,
+      serviceFees: [],
+      originalBaseAmount: 150,
+      extensionAmount: 0,
+      wasCreatedWithoutPayment: true,
+      extensionAddedAt: null,
+    });
+
+    expect(remainingForBase).toBeCloseTo(150, 2);
+  });
 });

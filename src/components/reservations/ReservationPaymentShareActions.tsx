@@ -34,6 +34,8 @@ type Props = {
   reservationStatus?: string | null;
   guestPhone?: string | null;
   reservationCode?: string | null;
+  /** Na etapa Pagamentos & Taxas: só cobrança (link/WhatsApp). Informações mantém o bloco completo. */
+  sections?: "full" | "paymentOnly";
 };
 
 const CLOSED_STATUSES = new Set(["cancelled", "checkedout", "blocked"]);
@@ -46,7 +48,9 @@ export function ReservationPaymentShareActions({
   reservationStatus,
   guestPhone,
   reservationCode,
+  sections = "full",
 }: Props) {
+  const paymentOnly = sections === "paymentOnly";
   const { isStripeEnabled } = useStripe();
   const { settings: siteSettings } = useSiteSettings();
   const { selectedEstablishment } = useEstablishment();
@@ -209,7 +213,7 @@ export function ReservationPaymentShareActions({
         </div>
       )}
 
-      {checkinChargeReady && (
+      {checkinChargeReady && !paymentOnly && (
         <div className="space-y-2 border-t border-slate-200 pt-3">
           <p className="text-xs font-medium text-slate-600">Lembrete de check-in</p>
           <p className="text-[11px] text-slate-500">

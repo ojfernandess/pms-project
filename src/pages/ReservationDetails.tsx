@@ -3373,6 +3373,7 @@ const ReservationDetails = () => {
                   reservation.financial_responsible?.phone ||
                   null
                 }
+                sections="paymentOnly"
               />
             ) : null}
             {/* Lista de pagamentos */}

@@ -22,8 +22,8 @@ import { useActivityLogs } from "@/hooks/useActivityLogs";
 import {
   buildAllPendingComponentsCoverageSuffix,
   formatCurrency,
-  isPaymentRefundRecord,
 } from "@/lib/reservationUtils";
+import { allocateReservationPayments } from "@/lib/reservationPaymentAllocation";
 import { syncLinkedParkingSpotPaymentFromLodging } from "@/lib/parkingPaymentSync";
 import { patchReservationsInQueryCache, refreshReservationQueries } from "@/lib/reservationQuerySync";
 import { ensureParkingSpotIfLodgingHasFee } from "@/lib/parkingReservationSync";
@@ -438,167 +438,21 @@ export function ReservationPaymentModal({
       }
     }
     
-    // Processar pagamentos sequencialmente para calcular saldos pendentes corretos
-    // IMPORTANTE: Cada pagamento com componente específico só afeta aquele componente
-    // Pagamentos sem componente são aplicados sequencialmente (comportamento antigo)
-    
-    // Ordenar taxas por data de criação (mais antigas primeiro)
     const sortedFees = [...(serviceFees || [])].sort((a: any, b: any) => {
       const dateA = a.created_at ? new Date(a.created_at).getTime() : 0;
       const dateB = b.created_at ? new Date(b.created_at).getTime() : 0;
       return dateA - dateB;
     });
-    
-    // Ordenar pagamentos por data (mais antigos primeiro)
-    const sortedPayments = [...(existingPayments || [])].sort((a: any, b: any) => {
-      const dateA = a.created_at ? new Date(a.created_at).getTime() : (a.payment_date ? new Date(a.payment_date).getTime() : 0);
-      const dateB = b.created_at ? new Date(b.created_at).getTime() : (b.payment_date ? new Date(b.payment_date).getTime() : 0);
-      return dateA - dateB;
-    });
-    
-    // Processar pagamentos sequencialmente, aplicando apenas aos componentes corretos
-    // IMPORTANTE: Se foi criada sem pagamento inicial, tudo é valor base único
-    let remainingForBase = originalBaseAmount;
-    let remainingForExtension = wasCreatedWithoutPayment ? 0 : effectiveExtensionAmount;
-    const feesPaid: Record<string, number> = {}; // Rastrear quanto foi pago de cada taxa
-    
-    sortedPayments.forEach((payment: any) => {
-      if (isPaymentRefundRecord(payment)) return;
 
-      const paymentAmount = Number(payment.amount || 0);
-      const paymentDate = payment.created_at ? new Date(payment.created_at) : (payment.payment_date ? new Date(payment.payment_date) : null);
-      
-      if (!paymentDate) return;
-      
-      // Extrair o componente do pagamento das notas (se existir)
-      // Formato: [COMPONENT:base], [COMPONENT:extension], [COMPONENT:fee-xxx]
-      const componentMatch = payment.notes?.match(/\[COMPONENT:([^\]]+)\]/);
-      const paymentComponent = componentMatch ? componentMatch[1] : null;
-      
-      let remaining = paymentAmount;
-      
-      // Pagamento com todos os componentes ou sem tag: distribuir na ordem padrão (base → extensão → taxas)
-      if (paymentComponent === "all") {
-        if (remainingForBase > 0 && remaining > 0) {
-          const appliedToBase = Math.min(remaining, remainingForBase);
-          remainingForBase -= appliedToBase;
-          remaining -= appliedToBase;
-        }
-        if (!wasCreatedWithoutPayment && effectiveExtensionAmount > 0 && extensionAddedAt && paymentDate >= extensionAddedAt && remainingForExtension > 0 && remaining > 0) {
-          const appliedToExtension = Math.min(remaining, remainingForExtension);
-          remainingForExtension -= appliedToExtension;
-          remaining -= appliedToExtension;
-        }
-        if (remaining > 0) {
-          sortedFees.forEach((fee: any) => {
-            if (remaining <= 0) return;
-            const feeId = fee.id;
-            if (!feeId) return;
-            const feeCreatedAt = fee.created_at ? new Date(fee.created_at) : null;
-            if (!feeCreatedAt || paymentDate < feeCreatedAt) return;
-            const feeTotal = Number(fee.amount || 0) * Number(fee.quantity || 1);
-            const currentPaid = feesPaid[feeId] || 0;
-            const feeRemaining = feeTotal - currentPaid;
-            if (feeRemaining > 0 && remaining > 0) {
-              const appliedToFee = Math.min(remaining, feeRemaining);
-              feesPaid[feeId] = (feesPaid[feeId] || 0) + appliedToFee;
-              remaining -= appliedToFee;
-            }
-          });
-        }
-        return;
-      }
-
-      // Se o pagamento foi feito para um componente específico, aplicar APENAS àquele componente
-      // IMPORTANTE: Não afetar outros componentes de forma alguma
-      if (paymentComponent) {
-        if (paymentComponent === "base") {
-          // Aplicar APENAS ao base - não tocar em extensão ou taxas
-          if (remainingForBase > 0 && remaining > 0) {
-            const appliedToBase = Math.min(remaining, remainingForBase);
-            remainingForBase -= appliedToBase;
-          }
-          // Não aplicar a extensão ou taxas - pular para o próximo pagamento
-          return;
-        } else if (paymentComponent === "extension") {
-          // Aplicar APENAS à extensão - não tocar em base ou taxas
-          // IMPORTANTE: Só aplicar se foi criada COM pagamento inicial E tem extensão separada
-          if (!wasCreatedWithoutPayment && effectiveExtensionAmount > 0 && remainingForExtension > 0 && remaining > 0) {
-            const appliedToExtension = Math.min(remaining, remainingForExtension);
-            remainingForExtension -= appliedToExtension;
-          }
-          // Não aplicar a base ou taxas - pular para o próximo pagamento
-          return;
-        } else if (paymentComponent.startsWith("fee-")) {
-          // Aplicar APENAS à taxa específica - não tocar em base, extensão ou outras taxas
-          const feeId = paymentComponent.replace("fee-", "");
-          const fee = sortedFees.find((f: any) => f.id === feeId);
-          
-          if (fee) {
-            const feeTotal = Number(fee.amount || 0) * Number(fee.quantity || 1);
-            const currentPaid = feesPaid[feeId] || 0;
-            const feeRemaining = feeTotal - currentPaid;
-            
-            if (feeRemaining > 0 && remaining > 0) {
-              const appliedToFee = Math.min(remaining, feeRemaining);
-              feesPaid[feeId] = (feesPaid[feeId] || 0) + appliedToFee;
-            }
-          }
-          // Não aplicar a base, extensão ou outras taxas - pular para o próximo pagamento
-          return;
-        }
-        // Se chegou aqui e tem componente mas não é nenhum dos tipos conhecidos, não aplicar a nada
-        return;
-      } else {
-        // Pagamento antigo sem componente especificado: aplicar sequencialmente (comportamento antigo)
-        // 1. Aplicar ao base primeiro
-        if (remainingForBase > 0 && remaining > 0) {
-          const appliedToBase = Math.min(remaining, remainingForBase);
-          remainingForBase -= appliedToBase;
-          remaining -= appliedToBase;
-        }
-        
-        // 2. Aplicar à extensão (se houver e se o pagamento foi depois da extensão)
-        // IMPORTANTE: Só aplicar se foi criada COM pagamento inicial E tem extensão separada
-        // IMPORTANTE: Só aplicar se extensionAddedAt existir E o pagamento foi feito DEPOIS da extensão
-        // Se extensionAddedAt não existir, não aplicar pagamentos antigos à extensão
-        if (!wasCreatedWithoutPayment && effectiveExtensionAmount > 0 && extensionAddedAt && paymentDate >= extensionAddedAt && remainingForExtension > 0 && remaining > 0) {
-          const appliedToExtension = Math.min(remaining, remainingForExtension);
-          remainingForExtension -= appliedToExtension;
-          remaining -= appliedToExtension;
-        } else if (!wasCreatedWithoutPayment && effectiveExtensionAmount > 0 && !extensionAddedAt) {
-          // Se há extensão mas não há data de quando foi adicionada, não aplicar pagamentos antigos à extensão
-          // Isso evita que pagamentos feitos antes da extensão sejam aplicados incorretamente
-        }
-        
-        // 3. Aplicar às taxas que existiam quando o pagamento foi feito
-        if (remaining > 0) {
-          sortedFees.forEach((fee: any) => {
-            if (remaining <= 0) return;
-            
-            const feeId = fee.id;
-            if (!feeId) return;
-            
-            const feeCreatedAt = fee.created_at ? new Date(fee.created_at) : null;
-            
-            // Só aplicar se a taxa existia quando o pagamento foi feito
-            if (!feeCreatedAt || paymentDate < feeCreatedAt) return;
-            
-            const feeTotal = Number(fee.amount || 0) * Number(fee.quantity || 1);
-            const currentPaid = feesPaid[feeId] || 0;
-            const feeRemaining = feeTotal - currentPaid;
-            
-            if (feeRemaining > 0 && remaining > 0) {
-              const appliedToFee = Math.min(remaining, feeRemaining);
-              feesPaid[feeId] = (feesPaid[feeId] || 0) + appliedToFee;
-              remaining -= appliedToFee;
-            }
-          });
-        }
-      }
+    const { remainingForBase, remainingForExtension, feesPaid } = allocateReservationPayments({
+      payments: existingPayments || [],
+      serviceFees: serviceFees || [],
+      originalBaseAmount,
+      extensionAmount: effectiveExtensionAmount,
+      wasCreatedWithoutPayment,
+      extensionAddedAt,
     });
-    
-    // Calcular saldo pendente de cada taxa
+
     const feesPending: Record<string, number> = {};
     sortedFees.forEach((fee: any) => {
       const feeId = fee.id;
@@ -628,9 +482,9 @@ export function ReservationPaymentModal({
         effectiveExtensionAmount,
         remainingForExtension,
         extensionAmountPending,
-        totalPayments: sortedPayments.length,
+        totalPayments: (existingPayments || []).length,
         extensionAddedAt: extensionAddedAt?.toISOString(),
-        paymentsWithExtension: sortedPayments.filter((p: any) => {
+        paymentsWithExtension: (existingPayments || []).filter((p: any) => {
           const componentMatch = p.notes?.match(/\[COMPONENT:([^\]]+)\]/);
           return componentMatch && componentMatch[1] === "extension";
         }).length,

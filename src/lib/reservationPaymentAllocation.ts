@@ -1,4 +1,4 @@
-import { isPaymentRefundRecord } from "@/lib/reservationUtils";
+import { getRefundedPaymentId, isPaymentRefundRecord } from "@/lib/reservationUtils";
 import { parseISO } from "date-fns";
 
 export type ReservationServiceFeeRow = {
@@ -9,6 +9,7 @@ export type ReservationServiceFeeRow = {
 };
 
 export type ReservationPaymentRow = {
+  id?: string;
   amount?: number | null;
   notes?: string | null;
   created_at?: string | null;
@@ -48,6 +49,106 @@ function paymentDateFromRow(payment: ReservationPaymentRow): Date | null {
   return null;
 }
 
+type AllocationMutableState = {
+  remainingForBase: number;
+  remainingForExtension: number;
+  feesPaid: Record<string, number>;
+  sortedFees: ReservationServiceFeeRow[];
+  originalBaseAmount: number;
+  effectiveExtensionAmount: number;
+  wasCreatedWithoutPayment: boolean;
+  extensionAddedAt: Date | null;
+};
+
+/** Restaura saldo nos componentes quando um pagamento é estornado (inverso da aplicação). */
+function releasePaymentAllocation(
+  refundAmount: number,
+  paymentComponent: string | null,
+  paymentDate: Date | null,
+  state: AllocationMutableState,
+): void {
+  if (refundAmount <= 0) return;
+
+  let remaining = refundAmount;
+  const {
+    sortedFees,
+    originalBaseAmount,
+    effectiveExtensionAmount,
+    wasCreatedWithoutPayment,
+    extensionAddedAt,
+  } = state;
+
+  const releaseToBase = () => {
+    const paidOnBase = Math.max(0, originalBaseAmount - state.remainingForBase);
+    if (paidOnBase > 0 && remaining > 0) {
+      const restored = Math.min(remaining, paidOnBase);
+      state.remainingForBase += restored;
+      remaining -= restored;
+    }
+  };
+
+  if (paymentComponent === "base") {
+    releaseToBase();
+    return;
+  }
+
+  if (paymentComponent === "extension") {
+    if (!wasCreatedWithoutPayment && effectiveExtensionAmount > 0) {
+      const paidOnExtension = Math.max(0, effectiveExtensionAmount - state.remainingForExtension);
+      if (paidOnExtension > 0 && remaining > 0) {
+        const restored = Math.min(remaining, paidOnExtension);
+        state.remainingForExtension += restored;
+        remaining -= restored;
+      }
+    }
+    return;
+  }
+
+  if (paymentComponent?.startsWith("fee-")) {
+    const feeId = paymentComponent.replace("fee-", "");
+    const paidOnFee = state.feesPaid[feeId] || 0;
+    if (paidOnFee > 0 && remaining > 0) {
+      const restored = Math.min(remaining, paidOnFee);
+      state.feesPaid[feeId] = paidOnFee - restored;
+      remaining -= restored;
+    }
+    return;
+  }
+
+  if (remaining > 0) {
+    [...sortedFees].reverse().forEach((fee) => {
+      if (remaining <= 0) return;
+      const feeId = fee.id;
+      if (!feeId) return;
+      const feeCreatedAt = fee.created_at ? new Date(fee.created_at) : null;
+      if (paymentDate && feeCreatedAt && paymentDate < feeCreatedAt) return;
+      const paidOnFee = state.feesPaid[feeId] || 0;
+      if (paidOnFee <= 0) return;
+      const restored = Math.min(remaining, paidOnFee);
+      state.feesPaid[feeId] = paidOnFee - restored;
+      remaining -= restored;
+    });
+  }
+
+  if (
+    !wasCreatedWithoutPayment &&
+    effectiveExtensionAmount > 0 &&
+    extensionAddedAt &&
+    paymentDate &&
+    paymentDate >= extensionAddedAt &&
+    remaining > 0
+  ) {
+    const paidOnExtension = Math.max(0, effectiveExtensionAmount - state.remainingForExtension);
+    if (paidOnExtension > 0) {
+      const restored = Math.min(remaining, paidOnExtension);
+      state.remainingForExtension += restored;
+      remaining -= restored;
+    }
+  }
+
+  releaseToBase();
+}
+
 /** Mesma regra do modal de pagamento: distribui valores por componente (base, extensão, taxas). */
 export function allocateReservationPayments(input: PaymentAllocationInput): PaymentAllocationResult {
   const {
@@ -75,8 +176,34 @@ export function allocateReservationPayments(input: PaymentAllocationInput): Paym
   let remainingForExtension = wasCreatedWithoutPayment ? 0 : Math.max(0, effectiveExtensionAmount);
   const feesPaid: Record<string, number> = {};
 
+  const mutableState: AllocationMutableState = {
+    remainingForBase,
+    remainingForExtension,
+    feesPaid,
+    sortedFees,
+    originalBaseAmount: Math.max(0, originalBaseAmount),
+    effectiveExtensionAmount,
+    wasCreatedWithoutPayment,
+    extensionAddedAt,
+  };
+
   sortedPayments.forEach((payment) => {
-    if (isPaymentRefundRecord(payment)) return;
+    if (isPaymentRefundRecord(payment)) {
+      mutableState.remainingForBase = remainingForBase;
+      mutableState.remainingForExtension = remainingForExtension;
+      const refundAmount = Math.abs(Number(payment.amount || 0));
+      const refundedPaymentId = getRefundedPaymentId(payment);
+      const originalPayment = refundedPaymentId
+        ? sortedPayments.find((p) => p.id === refundedPaymentId && !isPaymentRefundRecord(p))
+        : null;
+      const componentMatch = originalPayment?.notes?.match(/\[COMPONENT:([^\]]+)\]/);
+      const paymentComponent = componentMatch ? componentMatch[1] : null;
+      const referenceDate = originalPayment ? paymentDateFromRow(originalPayment) : paymentDateFromRow(payment);
+      releasePaymentAllocation(refundAmount, paymentComponent, referenceDate, mutableState);
+      remainingForBase = mutableState.remainingForBase;
+      remainingForExtension = mutableState.remainingForExtension;
+      return;
+    }
 
     const paymentAmount = Number(payment.amount || 0);
     const paymentDate = paymentDateFromRow(payment);
