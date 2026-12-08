@@ -39,7 +39,7 @@ import {
   formatCPF,
   calculateNights
 } from "@/lib/reservationUtils";
-import { Loader2, UserPlus, DollarSign, ArrowLeftRight, User, Edit2, Trash2, XCircle, Plus, X } from "lucide-react";
+import { Loader2, UserPlus, DollarSign, ArrowLeftRight, User, Edit2, Trash2, XCircle, Plus, X, Building2 } from "lucide-react";
 import { format, parseISO, startOfDay, isBefore, differenceInDays, isAfter } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { Switch } from "@/components/ui/switch";
@@ -64,7 +64,17 @@ import {
 import { AlertTriangle } from "lucide-react";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import { ReservationBillingSection } from "@/components/reservations/ReservationBillingSection";
-import { listCrmB2bCompanies, syncCrmCompanyBillingClient } from "@/lib/crm/crmAdvanced";
+import { listCrmB2bCompanies, syncCrmCompanyBillingClient, type CrmB2bCompany } from "@/lib/crm/crmAdvanced";
+import {
+  canSubmitDocumentSearch,
+  clientMatchesDocumentQuery,
+  crmCompanyDisplayName,
+  filterCrmCompaniesForLookup,
+  financialDataFromCrmCompany,
+  isCnpjNameSearch,
+  resolveCrmBillingClientId,
+  stripDocumentDigits,
+} from "@/lib/billing/crmCompanyLookup";
 import {
   buildBillingDetailsPayload,
   defaultAllocationForFees,
@@ -223,6 +233,7 @@ export const ReservationDialog = ({
   const [initialSearchDocument, setInitialSearchDocument] = useState("");
   const [initialSearchDocumentType, setInitialSearchDocumentType] = useState("CPF");
   const [searchingInitialClient, setSearchingInitialClient] = useState(false);
+  const [initialCrmCompanyMatches, setInitialCrmCompanyMatches] = useState<CrmB2bCompany[]>([]);
 
   const [formData, setFormData] = useState({
     client_id: "",
@@ -632,61 +643,103 @@ export const ReservationDialog = ({
     formData.checkout_date,
   ]);
 
+  const applyCrmCompanyAsFinancialResponsible = useCallback((company: CrmB2bCompany) => {
+    const establishmentId = localStorage.getItem("selectedEstablishmentId");
+    const fin = financialDataFromCrmCompany(company);
+    setHasFinancialResponsible(true);
+    setFinancialResponsibleData(fin);
+    setCrmCompanyId(company.id);
+    setFoundFinancialClientId(resolveCrmBillingClientId(company, establishmentId));
+    setGuestData({
+      full_name: "",
+      email: "",
+      phone: "",
+      document_number: "",
+      document_type: "CPF",
+    });
+    setFoundGuestClientId(null);
+    setClientData({
+      full_name: "",
+      email: "",
+      phone: "",
+      document_number: "",
+      document_type: "CPF",
+    });
+    setInitialCrmCompanyMatches([]);
+    setSearchStep("found");
+    toast.success(`Empresa "${crmCompanyDisplayName(company)}" encontrada no CRM!`);
+  }, []);
+
+  const queryClientsMatchingDocument = async (
+    documentType: string,
+    rawQuery: string,
+    establishmentId: string | null,
+  ) => {
+    let query = supabase.from("clients").select("*").eq("document_type", documentType);
+    if (establishmentId) {
+      query = query.eq("establishment_id", establishmentId);
+    }
+
+    const broadCnpjSearch =
+      documentType === "CNPJ" &&
+      (isCnpjNameSearch(rawQuery) || stripDocumentDigits(rawQuery).length >= 8);
+
+    if (broadCnpjSearch) {
+      const { data, error } = await query.order("created_at", { ascending: false }).limit(150);
+      if (error) throw error;
+      return (data ?? []).filter((c) => clientMatchesDocumentQuery(c, documentType, rawQuery));
+    }
+
+    const { data, error } = await query
+      .eq("document_number", rawQuery)
+      .order("created_at", { ascending: false })
+      .limit(10);
+    if (error) throw error;
+    return data ?? [];
+  };
+
   // Função para busca inicial de cliente
   const searchInitialClient = async () => {
-    if (!initialSearchDocument || initialSearchDocument.length < 5) {
-      toast.error("Digite pelo menos 5 caracteres do documento");
+    if (!canSubmitDocumentSearch(initialSearchDocumentType, initialSearchDocument)) {
+      toast.error(
+        initialSearchDocumentType === "CNPJ"
+          ? "Informe pelo menos 8 dígitos do CNPJ ou 3 letras do nome da empresa"
+          : "Digite pelo menos 5 caracteres do documento",
+      );
       return;
     }
-    
-    // Não executar busca se estiver editando uma reserva
+
     if (reservationId) {
       console.log("⚠️ Busca cancelada: editando reserva existente");
       return;
     }
-    
+
     try {
       setSearchingInitialClient(true);
+      setInitialCrmCompanyMatches([]);
       const establishmentId = localStorage.getItem("selectedEstablishmentId");
-      
-      console.log("🔍 Busca inicial:", { doc: initialSearchDocument, type: initialSearchDocumentType });
-      
-      // Construir query base
-      let query = supabase
-        .from("clients")
-        .select("*")
-        .eq("document_number", initialSearchDocument)
-        .eq("document_type", initialSearchDocumentType);
-      
-      // Só adicionar filtro de establishment_id se não for null
-      if (establishmentId) {
-        query = query.eq("establishment_id", establishmentId);
+      const doc = initialSearchDocument.trim();
+
+      const clients = await queryClientsMatchingDocument(
+        initialSearchDocumentType,
+        doc,
+        establishmentId,
+      );
+
+      if (clients.length > 1) {
+        toast.warning(
+          `Encontrados ${clients.length} cadastros com este critério. Usando o mais recente.`,
+        );
       }
-      
-      const { data, error } = await query
-        .order("created_at", { ascending: false })
-        .limit(10);
-      
-      if (error) {
-        console.error("❌ Erro ao buscar cliente:", error);
-        toast.error("Erro ao buscar cliente");
-        return;
+
+      const clientFound = clients.length > 0 ? clients[0] : null;
+      let crmHits: CrmB2bCompany[] = [];
+
+      if (initialSearchDocumentType === "CNPJ") {
+        crmHits = filterCrmCompaniesForLookup(crmB2bCompanies, doc);
       }
-      
-      // Se encontrou múltiplos clientes com mesmo documento
-      if (data && data.length > 1) {
-        console.warn(`⚠️ Encontrados ${data.length} clientes com o documento ${initialSearchDocumentType} ${initialSearchDocument}`);
-        toast.warning(`Encontrados ${data.length} clientes com este documento. Usando o mais recente.`);
-      }
-      
-      // Pegar o primeiro resultado (mais recente)
-      const clientFound = data && data.length > 0 ? data[0] : null;
-      
+
       if (clientFound) {
-        // Cliente encontrado!
-        console.log("✅ Cliente encontrado:", clientFound);
-        
-        // Preencher dados do cliente
         setClientData({
           full_name: clientFound.full_name || "",
           email: clientFound.email || "",
@@ -695,25 +748,36 @@ export const ReservationDialog = ({
           document_type: clientFound.document_type || "CPF",
         });
         setFoundGuestClientId(clientFound.id);
-        
+
+        if (crmHits.length === 1) {
+          setCrmCompanyId(crmHits[0].id);
+        }
+
         setSearchStep("found");
         toast.success(`Cliente "${clientFound.full_name}" encontrado!`);
-      } else {
-        // Cliente não encontrado
-        console.log("ℹ️ Cliente não encontrado");
-        
-        // Pré-preencher o documento para facilitar o cadastro
-        setClientData({
-          full_name: "",
-          email: "",
-          phone: "",
-          document_number: initialSearchDocument,
-          document_type: initialSearchDocumentType,
-        });
-        
-        setSearchStep("not_found");
-        toast.info("Cliente não encontrado. Preencha os dados para cadastro.");
+        return;
       }
+
+      if (crmHits.length > 1) {
+        setInitialCrmCompanyMatches(crmHits);
+        toast.info("Várias empresas no CRM coincidem — selecione uma abaixo.");
+        return;
+      }
+
+      if (crmHits.length === 1) {
+        applyCrmCompanyAsFinancialResponsible(crmHits[0]);
+        return;
+      }
+
+      setClientData({
+        full_name: "",
+        email: "",
+        phone: "",
+        document_number: isCnpjNameSearch(doc) ? "" : doc,
+        document_type: initialSearchDocumentType,
+      });
+      setSearchStep("not_found");
+      toast.info("Nenhum cliente ou empresa encontrado. Preencha os dados para cadastro.");
     } catch (error) {
       console.error("❌ Erro ao buscar cliente:", error);
       toast.error("Erro ao buscar cliente");
@@ -723,71 +787,45 @@ export const ReservationDialog = ({
   };
   
   // Função para buscar cliente por documento (responsável financeiro e hóspede duplo)
-  const searchClientByDocument = async (documentNumber: string, documentType: string, isFinancial: boolean, isSimpleMode: boolean = false) => {
-    if (!documentNumber || documentNumber.length < 5) return; // Mínimo de 5 caracteres
-    
-    // Não executar busca se estiver editando uma reserva
+  const searchClientByDocument = async (
+    documentNumber: string,
+    documentType: string,
+    isFinancial: boolean,
+    isSimpleMode: boolean = false,
+  ) => {
+    if (!canSubmitDocumentSearch(documentType, documentNumber)) return;
+
     if (reservationId) {
       console.log("⚠️ Busca cancelada: editando reserva existente");
       return;
     }
-    
-    console.log("🔍 Iniciando busca:", { documentNumber, documentType, isFinancial, isSimpleMode });
-    
+
     const setSearching = isFinancial ? setSearchingFinancialClient : setSearchingGuestClient;
     const setFoundId = isFinancial ? setFoundFinancialClientId : setFoundGuestClientId;
-    
-    // No modo simples (sem responsável financeiro), usar clientData
-    // Caso contrário, usar financialResponsibleData ou guestData
+
     let setData;
     if (isSimpleMode) {
-      console.log("📝 Modo SIMPLES - Usando setClientData");
       setData = setClientData;
     } else {
-      console.log(`📝 Modo DUPLO - Usando ${isFinancial ? 'setFinancialResponsibleData' : 'setGuestData'}`);
       setData = isFinancial ? setFinancialResponsibleData : setGuestData;
     }
-    
+
     try {
       setSearching(true);
       const establishmentId = localStorage.getItem("selectedEstablishmentId");
-      
-      console.log("🔎 Buscando no Supabase...");
-      
-      // Construir query base
-      let query = supabase
-        .from("clients")
-        .select("*")
-        .eq("document_number", documentNumber)
-        .eq("document_type", documentType);
-      
-      // Só adicionar filtro de establishment_id se não for null
-      if (establishmentId) {
-        query = query.eq("establishment_id", establishmentId);
+      const doc = documentNumber.trim();
+
+      const clients = await queryClientsMatchingDocument(documentType, doc, establishmentId);
+
+      if (clients.length > 1) {
+        toast.warning(
+          `Encontrados ${clients.length} cadastros com este critério. Usando o mais recente.`,
+        );
       }
-      
-      const { data, error } = await query
-        .order("created_at", { ascending: false })
-        .limit(10);
-      
-      if (error) {
-        console.error("❌ Erro ao buscar cliente:", error);
-        toast.error("Erro ao buscar cliente");
-        setSearching(false);
-        return;
-      }
-      
-      // Se encontrou múltiplos clientes com mesmo documento
-      if (data && data.length > 1) {
-        console.warn(`⚠️ Encontrados ${data.length} clientes com o documento ${documentType} ${documentNumber}`);
-        toast.warning(`Encontrados ${data.length} clientes com este documento. Usando o mais recente.`);
-      }
-      
-      // Pegar o primeiro resultado (mais recente)
-      const clientFound = data && data.length > 0 ? data[0] : null;
-      
+
+      const clientFound = clients.length > 0 ? clients[0] : null;
+
       if (clientFound) {
-        // Cliente encontrado! Preencher os campos
         const clientInfo = {
           full_name: clientFound.full_name || "",
           email: clientFound.email || "",
@@ -795,21 +833,34 @@ export const ReservationDialog = ({
           document_number: clientFound.document_number || "",
           document_type: clientFound.document_type || "CPF",
         };
-        
-        console.log("✅ Cliente encontrado:", clientFound);
-        console.log("📋 Preenchendo campos com:", clientInfo);
-        
         setData(clientInfo);
         setFoundId(clientFound.id);
-        
-        console.log("✓ Campos preenchidos e ID salvo:", clientFound.id);
+        if (isFinancial && documentType === "CNPJ") {
+          const crmHits = filterCrmCompaniesForLookup(crmB2bCompanies, doc);
+          if (crmHits.length === 1) setCrmCompanyId(crmHits[0].id);
+        }
         toast.success(`Cliente "${clientFound.full_name}" encontrado!`);
-      } else {
-        // Cliente não encontrado, limpar apenas o ID
-        console.log("ℹ️ Cliente não encontrado no banco");
-        setFoundId(null);
-        toast.info("Cliente não encontrado. Preencha os dados para cadastro.");
+        return;
       }
+
+      if (isFinancial && documentType === "CNPJ") {
+        const crmHits = filterCrmCompaniesForLookup(crmB2bCompanies, doc);
+        if (crmHits.length === 1) {
+          const company = crmHits[0];
+          setData(financialDataFromCrmCompany(company));
+          setCrmCompanyId(company.id);
+          setFoundId(resolveCrmBillingClientId(company, establishmentId));
+          toast.success(`Empresa "${crmCompanyDisplayName(company)}" encontrada no CRM!`);
+          return;
+        }
+        if (crmHits.length > 1) {
+          toast.info("Várias empresas no CRM coincidem — refine a busca (CNPJ completo ou nome).");
+          return;
+        }
+      }
+
+      setFoundId(null);
+      toast.info("Cliente não encontrado. Preencha os dados para cadastro.");
     } catch (error) {
       console.error("❌ Erro ao buscar cliente:", error);
       toast.error("Erro ao buscar cliente");
@@ -2827,7 +2878,11 @@ export const ReservationDialog = ({
                           <Label htmlFor="initial_document_type">Tipo de Documento *</Label>
                           <Select
                             value={initialSearchDocumentType}
-                            onValueChange={(value) => setInitialSearchDocumentType(value)}
+                            onValueChange={(value) => {
+                              setInitialSearchDocumentType(value);
+                              setInitialSearchDocument("");
+                              setInitialCrmCompanyMatches([]);
+                            }}
                           >
                             <SelectTrigger>
                               <SelectValue />
@@ -2851,22 +2906,32 @@ export const ReservationDialog = ({
                               value={initialSearchDocument}
                               onChange={(e) => {
                                 let value = e.target.value;
-                                // Aplicar máscara baseado no tipo de documento
+                                setInitialCrmCompanyMatches([]);
                                 if (initialSearchDocumentType === "CNPJ") {
-                                  value = formatCNPJ(value);
+                                  if (!isCnpjNameSearch(value)) {
+                                    value = formatCNPJ(value);
+                                  }
                                 } else if (initialSearchDocumentType === "CPF") {
                                   value = formatCPF(value);
                                 }
                                 setInitialSearchDocument(value);
                               }}
                               placeholder={
-                                initialSearchDocumentType === "CNPJ" 
-                                  ? "00.000.000/0000-00" 
+                                initialSearchDocumentType === "CNPJ"
+                                  ? "CNPJ, razão social ou nome fantasia"
                                   : initialSearchDocumentType === "CPF"
-                                  ? "000.000.000-00"
-                                  : "Digite o número do documento"
+                                    ? "000.000.000-00"
+                                    : "Digite o número do documento"
                               }
-                              maxLength={initialSearchDocumentType === "CNPJ" ? 18 : initialSearchDocumentType === "CPF" ? 14 : undefined}
+                              maxLength={
+                                initialSearchDocumentType === "CNPJ" && isCnpjNameSearch(initialSearchDocument)
+                                  ? 120
+                                  : initialSearchDocumentType === "CNPJ"
+                                    ? 18
+                                    : initialSearchDocumentType === "CPF"
+                                      ? 14
+                                      : undefined
+                              }
                               onKeyDown={(e) => {
                                 if (e.key === "Enter") {
                                   e.preventDefault();
@@ -2878,9 +2943,8 @@ export const ReservationDialog = ({
                               type="button"
                               onClick={searchInitialClient}
                               disabled={
-                                searchingInitialClient || 
-                                (initialSearchDocumentType === "CNPJ" && initialSearchDocument.replace(/\D/g, "").length < 14) ||
-                                (initialSearchDocumentType !== "CNPJ" && initialSearchDocument.length < 5)
+                                searchingInitialClient ||
+                                !canSubmitDocumentSearch(initialSearchDocumentType, initialSearchDocument)
                               }
                             >
                               {searchingInitialClient ? (
@@ -2894,8 +2958,38 @@ export const ReservationDialog = ({
                             </Button>
                           </div>
                           <p className="text-xs text-slate-500 mt-1">
-                            Digite o documento e clique em Buscar para localizar o cliente
+                            {initialSearchDocumentType === "CNPJ"
+                              ? "Busca em clientes do hotel e empresas cadastradas no CRM (CNPJ ou nome)."
+                              : "Digite o documento e clique em Buscar para localizar o cliente."}
                           </p>
+                          {initialCrmCompanyMatches.length > 0 ? (
+                            <div className="mt-3 space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3">
+                              <p className="text-xs font-medium text-indigo-900">
+                                Empresas no CRM — selecione a correta:
+                              </p>
+                              <ul className="space-y-2 max-h-40 overflow-y-auto">
+                                {initialCrmCompanyMatches.map((company) => (
+                                  <li key={company.id}>
+                                    <button
+                                      type="button"
+                                      className="w-full text-left rounded-md border bg-white px-3 py-2 text-sm hover:border-indigo-400 hover:bg-indigo-50/80 transition-colors"
+                                      onClick={() => applyCrmCompanyAsFinancialResponsible(company)}
+                                    >
+                                      <span className="flex items-center gap-2 font-medium">
+                                        <Building2 className="h-4 w-4 text-indigo-600 shrink-0" />
+                                        {crmCompanyDisplayName(company)}
+                                      </span>
+                                      {company.document_number ? (
+                                        <span className="text-xs text-muted-foreground block mt-0.5">
+                                          CNPJ {company.document_number}
+                                        </span>
+                                      ) : null}
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
                         </div>
                       </div>
                     </div>
@@ -2909,11 +3003,25 @@ export const ReservationDialog = ({
                           <div className="flex items-center gap-2">
                             <UserPlus className="h-4 w-4 text-green-600" />
                             <span className="text-sm font-medium text-green-700">
-                              Cliente Encontrado: {clientData.full_name}
+                              {hasFinancialResponsible && financialResponsibleData.full_name
+                                ? `Empresa / responsável: ${financialResponsibleData.full_name}`
+                                : `Cliente encontrado: ${clientData.full_name || "—"}`}
                             </span>
                           </div>
                           <p className="text-xs text-slate-600 mt-1">
-                            Documento: {clientData.document_type} {clientData.document_number}
+                            {hasFinancialResponsible && financialResponsibleData.document_number ? (
+                              <>
+                                Documento: {financialResponsibleData.document_type}{" "}
+                                {financialResponsibleData.document_number}
+                                {crmCompanyId ? " · vinculada ao CRM" : ""}
+                              </>
+                            ) : clientData.document_number ? (
+                              <>
+                                Documento: {clientData.document_type} {clientData.document_number}
+                              </>
+                            ) : (
+                              "Informe os dados do hóspede abaixo."
+                            )}
                           </p>
                         </div>
                         <div className="flex gap-2">
@@ -2956,7 +3064,9 @@ export const ReservationDialog = ({
                               onClick={() => {
                                 setSearchStep("initial");
                                 setInitialSearchDocument("");
+                                setInitialCrmCompanyMatches([]);
                                 setFoundGuestClientId(null);
+                                setCrmCompanyId("");
                                 setHasFinancialResponsible(false);
                                 setFinancialResponsibleData({
                                   full_name: "",
@@ -4096,30 +4206,32 @@ export const ReservationDialog = ({
             reservationAction !== "preregistration" &&
             canShowBillingSection &&
             (!viewReservationId || isEditMode) ? (
-              <ReservationBillingSection
-                billingMode={billingMode}
-                onBillingModeChange={setBillingMode}
-                crmCompanyId={crmCompanyId}
-                onCrmCompanyIdChange={setCrmCompanyId}
-                companies={crmB2bCompanies}
-                companiesLoading={crmCompaniesLoading}
-                dueDate={billingDueDate}
-                onDueDateChange={setBillingDueDate}
-                purchaseOrder={billingPurchaseOrder}
-                onPurchaseOrderChange={setBillingPurchaseOrder}
-                costCenter={billingCostCenter}
-                onCostCenterChange={setBillingCostCenter}
-                billingNotes={billingNotesExtra}
-                onBillingNotesChange={setBillingNotesExtra}
-                allocation={billingAllocation}
-                onAllocationChange={(key, payer) =>
-                  setBillingAllocation((prev) => ({ ...prev, [key]: payer }))
-                }
-                baseAmount={lodgingBaseForBilling}
-                fees={billingFeeLines}
-                paidAmount={Number(currentReservation?.paid_amount || 0)}
-                disabled={!canEditBillingFields}
-              />
+              <div className="col-span-2">
+                <ReservationBillingSection
+                  billingMode={billingMode}
+                  onBillingModeChange={setBillingMode}
+                  crmCompanyId={crmCompanyId}
+                  onCrmCompanyIdChange={setCrmCompanyId}
+                  companies={crmB2bCompanies}
+                  companiesLoading={crmCompaniesLoading}
+                  dueDate={billingDueDate}
+                  onDueDateChange={setBillingDueDate}
+                  purchaseOrder={billingPurchaseOrder}
+                  onPurchaseOrderChange={setBillingPurchaseOrder}
+                  costCenter={billingCostCenter}
+                  onCostCenterChange={setBillingCostCenter}
+                  billingNotes={billingNotesExtra}
+                  onBillingNotesChange={setBillingNotesExtra}
+                  allocation={billingAllocation}
+                  onAllocationChange={(key, payer) =>
+                    setBillingAllocation((prev) => ({ ...prev, [key]: payer }))
+                  }
+                  baseAmount={lodgingBaseForBilling}
+                  fees={billingFeeLines}
+                  paidAmount={Number(currentReservation?.paid_amount || 0)}
+                  disabled={!canEditBillingFields}
+                />
+              </div>
             ) : null}
 
             {/* Motivo do Bloqueio - Apenas para bloqueios */}
