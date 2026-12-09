@@ -351,6 +351,7 @@ export const useReservations = () => {
         
         if (newDate > oldDate) {
           isExtension = true;
+          (updates as Record<string, unknown>).auto_checkout_disabled = true;
           console.log("📅 Extensão de reserva detectada:", {
             oldCheckout: oldCheckoutDate,
             newCheckout: newCheckoutDate,

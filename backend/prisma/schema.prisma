@@ -2281,6 +2281,8 @@ model hotel_settings {
   show_establishment_cnpj                                                           Boolean?          @default(true)
   rate_system_settings                                                              Json?             @default("{}")
   enable_cleaning_notifications                                                     Boolean?          @default(true)
+  auto_checkout_enabled                                                             Boolean?          @default(false)
+  auto_checkout_time                                                                DateTime?         @default(dbgenerated("'12:00:00'::time without time zone")) @db.Time(6)
   timezone                                                                          String?           @default("America/Sao_Paulo")
   public_pricing_plan_id                                                            String?           @db.Uuid
   establishment_photos                                                              String[]          @default([])
@@ -3126,6 +3128,7 @@ model reservations {
   cancellation_penalty                          Decimal?                          @default(0) @db.Decimal(10, 2)
   cancellation_policy_applied                   String?                           @db.Uuid
   no_show_at                                    DateTime?                         @db.Timestamptz(6)
+  auto_checkout_disabled                        Boolean?                          @default(false)
   cancellation_calculation_details              Json?
   accounts_receivable                           accounts_receivable[]
   cancellation_logs                             cancellation_logs[]

@@ -12,6 +12,7 @@ import { ChannelTemplatesService } from "./channel-templates.service";
 import { CheckinChargeScheduleService } from "./checkin-charge-schedule.service";
 import { CheckinChargeService } from "./checkin-charge.service";
 import { CheckoutRemindersService } from "./checkout-reminders.service";
+import { AutoCheckoutService } from "./auto-checkout.service";
 import { CompanyPublicApiService } from "./company-public-api.service";
 import { CompanyWebhookService } from "./company-webhook.service";
 import { DailyDigestService } from "./daily-digest.service";
@@ -30,7 +31,6 @@ import { HealthCheckService } from "./health-check.service";
 import { RobotsService } from "./robots.service";
 import { SiteSettingsService } from "./site-settings.service";
 import { PlatformDomainsService } from "./platform-domains.service";
-import { OpenNexoWidgetService } from "./opennexo-widget.service";
 
 @Controller("functions/v1")
 export class FunctionsCompatController {
@@ -58,6 +58,7 @@ export class FunctionsCompatController {
     private readonly checkinCharge: CheckinChargeService,
     private readonly checkinSchedule: CheckinChargeScheduleService,
     private readonly checkoutReminders: CheckoutRemindersService,
+    private readonly autoCheckout: AutoCheckoutService,
     private readonly channexOta: ChannexOtaService,
     private readonly channexSync: ChannexSyncService,
     private readonly channexReservations: ChannexReservationsService,
@@ -65,7 +66,6 @@ export class FunctionsCompatController {
     private readonly aiosellReservations: AiosellReservationsService,
     private readonly applyDynamicPricing: ApplyDynamicPricingRulesService,
     private readonly platformDomains: PlatformDomainsService,
-    private readonly opennexoWidget: OpenNexoWidgetService,
   ) {}
 
   @Get("health-check")
@@ -212,11 +212,6 @@ export class FunctionsCompatController {
     await this.reply(res, () => this.channelTemplates.list(body?.establishment_id));
   }
 
-  @Post("opennexo-widget-settings")
-  async openNexoWidgetSettings(@Body() body: unknown, @Res() res: Response) {
-    await this.reply(res, () => this.opennexoWidget.fetchSettings(body));
-  }
-
   @Post("send-daily-digest")
   async digest(@Body() body: { establishment_id?: string; date?: string }, @Res() res: Response) {
     await this.reply(res, () => this.dailyDigest.send(body || {}));
@@ -299,6 +294,16 @@ export class FunctionsCompatController {
       establishmentId: body?.establishment_id || establishmentId,
       hints: { origin: req.header("origin") || undefined, referer: req.header("referer") || undefined, forwardedHost: req.header("x-forwarded-host") || undefined, forwardedProto: req.header("x-forwarded-proto") || undefined },
     }));
+  }
+
+  @Get("run-auto-checkout")
+  @Post("run-auto-checkout")
+  async autoCheckoutRun(
+    @Query("establishment_id") establishmentId: string | undefined,
+    @Body() body: { establishment_id?: string },
+    @Res() res: Response,
+  ) {
+    await this.reply(res, () => this.autoCheckout.run(body?.establishment_id || establishmentId));
   }
 
   @Post("channex-ack-worker")

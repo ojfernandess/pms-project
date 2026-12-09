@@ -127,6 +127,8 @@ const Settings = () => {
     ota_partner_payment_carriers: {} as Record<string, string>,
     ota_commission_settings: { enabled: false, byPartner: {} as Record<string, number> },
     enable_cleaning_notifications: true,
+    auto_checkout_enabled: false,
+    auto_checkout_time: "12:00",
     map_reservation_hover_preview: true,
     fiscal_document_type: "both",
     invoice_email: "",
@@ -190,6 +192,8 @@ const Settings = () => {
         ota_partner_payment_carriers: {},
         ota_commission_settings: { enabled: false, byPartner: {} },
         enable_cleaning_notifications: true,
+        auto_checkout_enabled: false,
+        auto_checkout_time: "12:00",
         map_reservation_hover_preview: true,
         fiscal_document_type: "both",
         invoice_email: "",
@@ -259,6 +263,12 @@ const Settings = () => {
           };
         })(),
         enable_cleaning_notifications: settings.enable_cleaning_notifications !== undefined ? settings.enable_cleaning_notifications : true,
+        auto_checkout_enabled: settings.auto_checkout_enabled === true,
+        auto_checkout_time: settings.auto_checkout_time
+          ? String(settings.auto_checkout_time).substring(0, 5)
+          : settings.checkout_time
+            ? String(settings.checkout_time).substring(0, 5)
+            : "12:00",
         map_reservation_hover_preview: settings.map_reservation_hover_preview !== undefined ? settings.map_reservation_hover_preview : true,
         fiscal_document_type: settings.fiscal_document_type || "both",
         invoice_email: settings.invoice_email || "",
@@ -379,6 +389,8 @@ const Settings = () => {
         signature_url: signatureUrl,
         checkin_time: `${formData.checkin_time}:00`,
         checkout_time: `${formData.checkout_time}:00`,
+        auto_checkout_enabled: formData.auto_checkout_enabled,
+        auto_checkout_time: `${formData.auto_checkout_time}:00`,
         auto_payment_carrier_id: formData.auto_payment_carrier_id || undefined,
         auto_payment_channel_carrier_id: formData.auto_payment_channel_carrier_id || undefined,
         auto_payment_ota_channels: formData.auto_payment_ota_channels,
@@ -835,6 +847,52 @@ const Settings = () => {
                       onChange={(e) => setFormData({ ...formData, checkout_time: e.target.value })}
                     />
                   </div>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-lg font-semibold mb-4">Check-out automático</h3>
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between rounded-lg border p-4">
+                    <div className="space-y-1 pr-4">
+                      <Label htmlFor="auto_checkout_enabled">Ativar check-out automático</Label>
+                      <p className="text-sm text-muted-foreground">
+                        Reservas em check-in com data de saída vencida passam para check-out realizada
+                        automaticamente (requer worker BullMQ em execução).
+                      </p>
+                    </div>
+                    <Switch
+                      id="auto_checkout_enabled"
+                      checked={formData.auto_checkout_enabled}
+                      onCheckedChange={(checked) =>
+                        setFormData((prev) => ({
+                          ...prev,
+                          auto_checkout_enabled: checked,
+                          auto_checkout_time: prev.auto_checkout_time || prev.checkout_time || "12:00",
+                        }))
+                      }
+                    />
+                  </div>
+                  {formData.auto_checkout_enabled && (
+                    <div className="max-w-xs">
+                      <Label htmlFor="auto_checkout_time">A partir de qual horário</Label>
+                      <Input
+                        id="auto_checkout_time"
+                        type="time"
+                        className="mt-1"
+                        value={formData.auto_checkout_time}
+                        onChange={(e) =>
+                          setFormData({ ...formData, auto_checkout_time: e.target.value })
+                        }
+                      />
+                      <p className="text-xs text-muted-foreground mt-1">
+                        No dia do check-out, o sistema só efetua a saída automática após este horário
+                        (fuso: {formData.timezone}). Se a reserva tiver horário de check-out posterior, usa o
+                        mais tarde entre os dois. Após extensão de estadia, o check-out automático é cancelado
+                        para aquela reserva.
+                      </p>
+                    </div>
+                  )}
                 </div>
               </div>
 

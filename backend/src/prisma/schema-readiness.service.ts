@@ -32,6 +32,7 @@ export class SchemaReadinessService implements OnModuleInit {
       }
       this.logger.log(`Schema PMS validado (public.companies presente; ${this.publicTableCount} tabelas).`);
       await this.applyIncrementalSiteSettingsColumns();
+      await this.applyAutoCheckoutColumns();
       await this.applyPublicReservationServiceFeeToggleColumns();
       await this.applyPlatformCustomDomainsTable();
       await this.applyRoomCategoryPublicPricingPlanColumns();
@@ -59,6 +60,27 @@ export class SchemaReadinessService implements OnModuleInit {
       this.logger.warn(
         `Não foi possível garantir colunas incrementais em site_settings (web_checkin_public_base_url / storage_config): ${message}`,
       );
+    }
+  }
+
+  private async applyAutoCheckoutColumns(): Promise<void> {
+    if (!this.schemaReady) return;
+    try {
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.hotel_settings
+        ADD COLUMN IF NOT EXISTS auto_checkout_enabled BOOLEAN NOT NULL DEFAULT false
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.hotel_settings
+        ADD COLUMN IF NOT EXISTS auto_checkout_time TIME NOT NULL DEFAULT '12:00:00'::time
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.reservations
+        ADD COLUMN IF NOT EXISTS auto_checkout_disabled BOOLEAN NOT NULL DEFAULT false
+      `);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Não foi possível garantir colunas de check-out automático: ${message}`);
     }
   }
 

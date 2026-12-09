@@ -81,6 +81,8 @@ export const useHotelSettings = (establishmentId?: string) => {
       establishment_cnpj?: string;
       show_establishment_cnpj?: boolean;
       enable_cleaning_notifications?: boolean;
+      auto_checkout_enabled?: boolean;
+      auto_checkout_time?: string;
       map_reservation_hover_preview?: boolean;
       timezone?: string;
       public_pricing_plan_id?: string | null;

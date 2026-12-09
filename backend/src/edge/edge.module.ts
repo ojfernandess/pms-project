@@ -10,6 +10,7 @@ import { ApplyDynamicPricingRulesService } from "./apply-dynamic-pricing-rules.s
 import { AiosellReservationsService } from "./aiosell-reservations.service";
 import { AiosellSyncService } from "./aiosell-sync.service";
 import { CheckoutRemindersService } from "./checkout-reminders.service";
+import { AutoCheckoutService } from "./auto-checkout.service";
 import { ChannexOtaService } from "./channex-ota.service";
 import { ChannexReservationsService } from "./channex-reservations.service";
 import { ChannexSyncService } from "./channex-sync.service";
@@ -32,7 +33,6 @@ import { HealthCheckService } from "./health-check.service";
 import { RobotsService } from "./robots.service";
 import { SiteSettingsService } from "./site-settings.service";
 import { PlatformDomainsService } from "./platform-domains.service";
-import { OpenNexoWidgetService } from "./opennexo-widget.service";
 import { InfraModule } from "../infra/infra.module";
 import { QueuesModule } from "../queues/queues.module";
 import { CrmModule } from "../crm/crm.module";
@@ -54,7 +54,6 @@ import { CrmModule } from "../crm/crm.module";
     RatesWorkerService,
     RenderHtmlService,
     ChannelTemplatesService,
-    OpenNexoWidgetService,
     DailyDigestService,
     EmployeeAuthService,
     BuklySyncService,
@@ -65,6 +64,7 @@ import { CrmModule } from "../crm/crm.module";
     CheckinChargeService,
     CheckinChargeScheduleService,
     CheckoutRemindersService,
+    AutoCheckoutService,
     ChannexOtaService,
     ChannexSyncService,
     ChannexReservationsService,
@@ -73,6 +73,6 @@ import { CrmModule } from "../crm/crm.module";
     ApplyDynamicPricingRulesService,
     PlatformDomainsService,
   ],
-  exports: [DailyDigestService, CheckoutRemindersService, PlatformDomainsService],
+  exports: [DailyDigestService, CheckoutRemindersService, AutoCheckoutService, PlatformDomainsService],
 })
 export class EdgeModule {}

@@ -174,6 +174,11 @@ if [ -n "$PSQL_DATABASE_URL" ] && [ -f ./scripts/migration/hotel_settings_ota_fi
     || echo "WARN: hotel_settings_ota_financial_config.sql falhou" >&2
 fi
 
+if [ -n "$PSQL_DATABASE_URL" ] && [ -f ./scripts/migration/auto_checkout_settings.sql ]; then
+  psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 -f ./scripts/migration/auto_checkout_settings.sql \
+    || echo "WARN: auto_checkout_settings.sql falhou" >&2
+fi
+
 # Limpa {{/if}} órfão em templates de e-mail (legado)
 if [ -n "$PSQL_DATABASE_URL" ] && [ -f ./scripts/migration/email_templates_strip_orphan_endif.sql ]; then
   psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 -f ./scripts/migration/email_templates_strip_orphan_endif.sql \
