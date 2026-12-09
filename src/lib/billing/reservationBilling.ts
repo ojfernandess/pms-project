@@ -91,6 +91,8 @@ const COMPANY_STATUS_LABEL: Record<string, string> = {
   received: "Recebido",
   partial: "Parcialmente recebido",
   overdue: "Vencido",
+  pending: "Pendente",
+  paid: "Quitado",
 };
 
 export function companyBillingStatusLabel(status: string | null | undefined): string {

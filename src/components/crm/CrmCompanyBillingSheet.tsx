@@ -33,6 +33,7 @@ import {
   parseCommercialTerms,
   resolvePaymentTermDays,
 } from "@/lib/billing/crmCompanyCommercialTerms";
+import { companyBillingStatusLabel } from "@/lib/billing/reservationBilling";
 import { formatCurrency } from "@/lib/reservationUtils";
 import {
   CrmCompanyFormFields,
@@ -255,25 +256,30 @@ export function CrmCompanyBillingSheet({
                       <TableHeader>
                         <TableRow>
                           <TableHead>Descrição</TableHead>
+                          <TableHead className="text-right">Recebido</TableHead>
                           <TableHead className="text-right">Saldo</TableHead>
                           <TableHead>Status</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {(summary?.recent_receivables ?? []).map((row) => {
-                          const balance = Math.max(
-                            0,
-                            Number(row.amount || 0) - Number(row.paid_amount || 0),
-                          );
+                          const paid = Number(row.paid_amount || 0);
+                          const balance = Math.max(0, Number(row.amount || 0) - paid);
                           return (
                             <TableRow key={row.id}>
                               <TableCell className="text-xs max-w-[180px] truncate">
                                 {row.description}
                               </TableCell>
+                              <TableCell className="text-right text-xs">
+                                {formatCurrency(paid)}
+                              </TableCell>
                               <TableCell className="text-right text-xs">{formatCurrency(balance)}</TableCell>
                               <TableCell>
-                                <Badge variant="outline" className="text-[10px]">
-                                  {row.status}
+                                <Badge
+                                  variant={row.status === "partial" ? "secondary" : "outline"}
+                                  className="text-[10px]"
+                                >
+                                  {companyBillingStatusLabel(row.status)}
                                 </Badge>
                               </TableCell>
                             </TableRow>
