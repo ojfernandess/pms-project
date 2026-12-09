@@ -21,7 +21,8 @@ import { useSiteSettings } from "@/hooks/useSiteSettings";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import { useEstablishmentServices, EstablishmentService } from "@/hooks/useEstablishmentServices";
 import { supabase } from "@/integrations/supabase/client";
-import { Loader2, Upload, Image as ImageIcon, Save, Plus, X, Check, CreditCard, FileText, Mail, AlertCircle, Key, Globe, Eye, EyeOff, Trash2, Edit } from "lucide-react";
+import { Loader2, Upload, Image as ImageIcon, Save, Plus, X, Check, CreditCard, FileText, Mail, AlertCircle, Key, Globe, Eye, EyeOff, Trash2, Edit, LogOut } from "lucide-react";
+import { Separator } from "@/components/ui/separator";
 import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
@@ -86,16 +87,33 @@ const Settings = () => {
 
   const { enabled: isReservationImportExportEnabled } = useReservationImportExportFeature();
 
-  // Ler parâmetro da URL para determinar a aba inicial
-  const tabFromUrl = searchParams.get("tab");
-  const [activeTab, setActiveTab] = useState(tabFromUrl || "hotel");
+  const resolveSettingsTab = (tab: string | null) => {
+    if (!tab) return "hotel";
+    const normalized = tab.toLowerCase();
+    if (["schedule", "horario", "horarios", "pagamento", "payment"].includes(normalized)) {
+      return "schedule";
+    }
+    return tab;
+  };
 
-  // Atualizar aba quando o parâmetro da URL mudar
+  const tabFromUrl = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState(resolveSettingsTab(tabFromUrl));
+
   useEffect(() => {
     if (tabFromUrl) {
-      setActiveTab(tabFromUrl);
+      setActiveTab(resolveSettingsTab(tabFromUrl));
     }
   }, [tabFromUrl]);
+
+  useEffect(() => {
+    if (activeTab !== "schedule") return;
+    const focus = searchParams.get("focus");
+    if (focus !== "auto-checkout") return;
+    const t = window.setTimeout(() => {
+      document.getElementById("auto-checkout-settings")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 150);
+    return () => window.clearTimeout(t);
+  }, [activeTab, searchParams]);
 
   // TODOS OS HOOKS DEVEM SER CHAMADOS ANTES DE QUALQUER RETURN CONDICIONAL
   const [formData, setFormData] = useState({
@@ -826,9 +844,15 @@ const Settings = () => {
         <TabsContent value="schedule">
           <Card className="p-6">
             <form onSubmit={handleSubmit} className="space-y-6">
-              <div>
-                <h3 className="text-lg font-semibold mb-4">Horários</h3>
-                <div className="grid grid-cols-2 gap-4">
+              <div
+                id="auto-checkout-settings"
+                className="scroll-mt-4 rounded-lg border border-slate-200 bg-slate-50/80 p-4 space-y-4"
+              >
+                <div className="flex items-center gap-2">
+                  <LogOut className="h-5 w-5 text-muted-foreground" aria-hidden />
+                  <h3 className="text-lg font-semibold">Horários e check-out automático</h3>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <Label htmlFor="checkin_time">Horário de Check-in</Label>
                     <Input
@@ -839,7 +863,7 @@ const Settings = () => {
                     />
                   </div>
                   <div>
-                    <Label htmlFor="checkout_time">Horário de Check-out</Label>
+                    <Label htmlFor="checkout_time">Horário de Check-out (padrão)</Label>
                     <Input
                       id="checkout_time"
                       type="time"
@@ -848,13 +872,40 @@ const Settings = () => {
                     />
                   </div>
                 </div>
-              </div>
 
-              <div>
-                <h3 className="text-lg font-semibold mb-4">Check-out automático</h3>
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-0.5 sm:max-w-md">
+                    <Label htmlFor="timezone">Fuso horário do estabelecimento</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Usado no check-out automático e demais cálculos de data/hora.
+                    </p>
+                  </div>
+                  <Select
+                    value={formData.timezone}
+                    onValueChange={(value) => setFormData({ ...formData, timezone: value })}
+                  >
+                    <SelectTrigger className="w-full sm:w-[280px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="America/Sao_Paulo">America/Sao_Paulo (UTC-3)</SelectItem>
+                      <SelectItem value="America/New_York">America/New_York (UTC-5)</SelectItem>
+                      <SelectItem value="America/Los_Angeles">America/Los_Angeles (UTC-8)</SelectItem>
+                      <SelectItem value="America/Chicago">America/Chicago (UTC-6)</SelectItem>
+                      <SelectItem value="America/Denver">America/Denver (UTC-7)</SelectItem>
+                      <SelectItem value="Europe/London">Europe/London (UTC+0)</SelectItem>
+                      <SelectItem value="Europe/Paris">Europe/Paris (UTC+1)</SelectItem>
+                      <SelectItem value="Asia/Tokyo">Asia/Tokyo (UTC+9)</SelectItem>
+                      <SelectItem value="UTC">UTC (UTC+0)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <Separator />
+
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between rounded-lg border p-4">
-                    <div className="space-y-1 pr-4">
+                  <div className="flex items-center justify-between gap-4 rounded-lg border border-dashed border-slate-300 bg-background p-4">
+                    <div className="space-y-1 pr-2">
                       <Label htmlFor="auto_checkout_enabled">Ativar check-out automático</Label>
                       <p className="text-sm text-muted-foreground">
                         Reservas em check-in com data de saída vencida passam para check-out realizada
@@ -886,10 +937,9 @@ const Settings = () => {
                         }
                       />
                       <p className="text-xs text-muted-foreground mt-1">
-                        No dia do check-out, o sistema só efetua a saída automática após este horário
-                        (fuso: {formData.timezone}). Se a reserva tiver horário de check-out posterior, usa o
-                        mais tarde entre os dois. Após extensão de estadia, o check-out automático é cancelado
-                        para aquela reserva.
+                        No dia do check-out, a saída automática só ocorre após este horário ({formData.timezone}).
+                        Se a reserva tiver horário de check-out posterior, usa o mais tarde entre os dois. Extensão de
+                        estadia cancela o check-out automático da reserva.
                       </p>
                     </div>
                   )}
@@ -1181,35 +1231,9 @@ const Settings = () => {
                     />
                   </div>
 
-                  <div className="flex items-center justify-between">
-                    <div className="space-y-0.5">
-                      <Label htmlFor="timezone">Fuso Horário</Label>
-                      <p className="text-sm text-muted-foreground">
-                        Fuso horário do estabelecimento usado para cálculos de datas/horas (ex: America/Sao_Paulo, America/New_York)
-                      </p>
-                    </div>
-                    <Select
-                      value={formData.timezone}
-                      onValueChange={(value) =>
-                        setFormData({ ...formData, timezone: value })
-                      }
-                    >
-                      <SelectTrigger className="w-[250px]">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="America/Sao_Paulo">America/Sao_Paulo (UTC-3)</SelectItem>
-                        <SelectItem value="America/New_York">America/New_York (UTC-5)</SelectItem>
-                        <SelectItem value="America/Los_Angeles">America/Los_Angeles (UTC-8)</SelectItem>
-                        <SelectItem value="America/Chicago">America/Chicago (UTC-6)</SelectItem>
-                        <SelectItem value="America/Denver">America/Denver (UTC-7)</SelectItem>
-                        <SelectItem value="Europe/London">Europe/London (UTC+0)</SelectItem>
-                        <SelectItem value="Europe/Paris">Europe/Paris (UTC+1)</SelectItem>
-                        <SelectItem value="Asia/Tokyo">Asia/Tokyo (UTC+9)</SelectItem>
-                        <SelectItem value="UTC">UTC (UTC+0)</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    O fuso horário do estabelecimento está na seção &quot;Horários e check-out automático&quot; no topo desta aba.
+                  </p>
                 </div>
               </div>
 

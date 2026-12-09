@@ -238,7 +238,18 @@ export const useHotelSettings = (establishmentId?: string) => {
       toast.success("Configurações salvas com sucesso!");
     },
     onError: (error: any) => {
-      toast.error(error.message || "Erro ao salvar configurações");
+      const message = error?.message || "";
+      if (
+        message.includes("auto_checkout") ||
+        error?.code === "42703" ||
+        message.includes("auto_checkout_enabled")
+      ) {
+        toast.error(
+          "Check-out automático: aplique a migração SQL auto_checkout_settings no banco e reinicie o backend.",
+        );
+        return;
+      }
+      toast.error(message || "Erro ao salvar configurações");
     },
   });
 
