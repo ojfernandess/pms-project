@@ -96,6 +96,10 @@ function MiniMetrics({ view }: { view: TotalsView }) {
         <p>{formatCurrency(view.ownerShare)}</p>
       </div>
       <div>
+        <p className="text-[10px] uppercase text-muted-foreground">Taxas portador</p>
+        <p className="text-muted-foreground">{formatCurrency(view.paymentCarrierFees ?? 0)}</p>
+      </div>
+      <div>
         <p className="text-[10px] uppercase text-muted-foreground">Reservas</p>
         <p>{view.reservationCount}</p>
       </div>

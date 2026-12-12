@@ -30,6 +30,8 @@ export type SplitAmounts = {
 export type MetricTotals = SplitAmounts & {
   billedNights: number;
   reservationCount: number;
+  /** Taxas de portador (cartão) descontadas do líquido no período. */
+  paymentCarrierFees: number;
 };
 
 export type CleaningFeeReportMode = "lodging_only" | "with_cleaning_allocated";
@@ -246,15 +248,75 @@ export function splitRevenue(gross: number, channelPct: number, ownerPct: number
   return { gross: g, channelCommission, ownerShare, net };
 }
 
-export function emptyTotals(): MetricTotals {
-  return { gross: 0, channelCommission: 0, ownerShare: 0, net: 0, billedNights: 0, reservationCount: 0 };
+/** Líquido após comissão canal, repasse proprietário e taxas de portador (cartão). */
+export function splitRevenueNetAfterCarrierFees(
+  gross: number,
+  channelPct: number,
+  ownerPct: number,
+  carrierFees: number,
+): SplitAmounts {
+  const split = splitRevenue(gross, channelPct, ownerPct);
+  const fee = Math.min(Math.max(0, Number(carrierFees) || 0), split.net);
+  return { ...split, net: Math.max(0, split.net - fee) };
 }
 
-export function addSplit(target: MetricTotals, split: SplitAmounts, nights: number, reservationId?: string, seen?: Set<string>) {
+/** Rateia taxa da reserva nas diárias faturadas no período (proporcional ao bruto de cada noite). */
+export function allocateCarrierFeesToBilledNights(
+  feeTotal: number,
+  allNightCount: number,
+  billedNights: string[],
+  nightGross: (night: string) => number,
+): Map<string, number> {
+  const map = new Map<string, number>();
+  if (!(Number(feeTotal) > 0) || billedNights.length === 0) return map;
+  const periodFee =
+    allNightCount > 0 ? (Number(feeTotal) * billedNights.length) / allNightCount : Number(feeTotal);
+  const weights = billedNights.map((n) => Math.max(0, nightGross(n)));
+  const weightSum = weights.reduce((a, b) => a + b, 0);
+  let allocatedCents = 0;
+  const targetCents = Math.round(periodFee * 100);
+  billedNights.forEach((night, i) => {
+    const isLast = i === billedNights.length - 1;
+    let cents: number;
+    if (weightSum <= 0) {
+      const per = Math.floor(targetCents / billedNights.length);
+      cents = isLast ? targetCents - allocatedCents : per;
+    } else {
+      cents = isLast
+        ? targetCents - allocatedCents
+        : Math.floor((targetCents * weights[i]) / weightSum);
+    }
+    map.set(night, cents / 100);
+    allocatedCents += cents;
+  });
+  return map;
+}
+
+export function emptyTotals(): MetricTotals {
+  return {
+    gross: 0,
+    channelCommission: 0,
+    ownerShare: 0,
+    net: 0,
+    billedNights: 0,
+    reservationCount: 0,
+    paymentCarrierFees: 0,
+  };
+}
+
+export function addSplit(
+  target: MetricTotals,
+  split: SplitAmounts,
+  nights: number,
+  reservationId?: string,
+  seen?: Set<string>,
+  carrierFeesDeducted = 0,
+) {
   target.gross += split.gross;
   target.channelCommission += split.channelCommission;
   target.ownerShare += split.ownerShare;
   target.net += split.net;
+  target.paymentCarrierFees += Math.max(0, Number(carrierFeesDeducted) || 0);
   target.billedNights += nights;
   if (reservationId && seen && !seen.has(reservationId)) {
     seen.add(reservationId);
@@ -773,22 +835,42 @@ export function computePeriodReport(args: {
     if (billingMode === "stay_nights") {
       const nightsInRange = nights.filter((n) => dateInRange(n, startDate, endDate));
       if (nightsInRange.length === 0) continue;
+      const nightGrossFor = (night: string) =>
+        (nightAmounts.get(night) ?? 0) + (extraFeesPerNight.get(night) ?? 0);
+      const carrierByNight = allocateCarrierFeesToBilledNights(
+        r.paymentCarrierFees,
+        nights.length,
+        nightsInRange,
+        nightGrossFor,
+      );
       for (const night of nightsInRange) {
-        const nightGross = (nightAmounts.get(night) ?? 0) + (extraFeesPerNight.get(night) ?? 0);
-        const split = splitRevenue(nightGross, r.channelCommissionPct, r.ownerPct);
-        addSplit(billing, split, 1, r.id, billingSeen);
+        const nightGross = nightGrossFor(night);
+        const carrierCut = carrierByNight.get(night) ?? 0;
+        const split = splitRevenueNetAfterCarrierFees(
+          nightGross,
+          r.channelCommissionPct,
+          r.ownerPct,
+          carrierCut,
+        );
+        addSplit(billing, split, 1, r.id, billingSeen, carrierCut);
         const b = ensureBucket(bucketKey(night, groupBy));
-        addSplit(b.billing, split, 1, r.id, b.seen);
+        addSplit(b.billing, split, 1, r.id, b.seen, carrierCut);
       }
     } else {
       if (!isPaidReservation(r.paymentStatus, r.netPayments, r.paidAmount)) continue;
       const attr = attributionDate(r.firstPaymentDate, r.checkinDate, r.createdAtDate);
       if (!dateInRange(attr, startDate, endDate)) continue;
       const billedNights = nights.length;
-      const split = splitRevenue(reservationGrossPaymentMode(r), r.channelCommissionPct, r.ownerPct);
-      addSplit(billing, split, billedNights, r.id, billingSeen);
+      const carrierCut = Number(r.paymentCarrierFees) || 0;
+      const split = splitRevenueNetAfterCarrierFees(
+        reservationGrossPaymentMode(r),
+        r.channelCommissionPct,
+        r.ownerPct,
+        carrierCut,
+      );
+      addSplit(billing, split, billedNights, r.id, billingSeen, carrierCut);
       const b = ensureBucket(bucketKey(attr, groupBy));
-      addSplit(b.billing, split, billedNights, r.id, b.seen);
+      addSplit(b.billing, split, billedNights, r.id, b.seen, carrierCut);
     }
   }
 

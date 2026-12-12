@@ -26,6 +26,7 @@ import { RenderHtmlService } from "./render-html.service";
 import { SitemapService } from "./sitemap.service";
 import { FnrhService } from "./fnrh.service";
 import { StripePaymentsService } from "./stripe-payments.service";
+import { StripeFinancialService } from "./stripe-financial.service";
 import { StripeWebhookService } from "./stripe-webhook.service";
 import { HealthCheckService } from "./health-check.service";
 import { RobotsService } from "./robots.service";
@@ -44,6 +45,7 @@ export class FunctionsCompatController {
     private readonly ratesDashboard: RatesDashboardService,
     private readonly companyWebhook: CompanyWebhookService,
     private readonly stripePayments: StripePaymentsService,
+    private readonly stripeFinancial: StripeFinancialService,
     private readonly email: EmailDispatchService,
     private readonly ratesWorker: RatesWorkerService,
     private readonly renderHtml: RenderHtmlService,
@@ -168,6 +170,24 @@ export class FunctionsCompatController {
   @Post("stripe-refund")
   async stripeRefund(@Body() body: { payment_id?: string; amount?: number; reason?: string; description?: string; establishment_id?: string }, @Res() res: Response) {
     await this.reply(res, () => this.stripePayments.refund(body));
+  }
+
+  @Post("stripe-balance-sync")
+  async stripeBalanceSync(
+    @Headers("authorization") authorization: string | undefined,
+    @Body() body: { establishment_id?: string },
+    @Res() res: Response,
+  ) {
+    await this.reply(res, () => this.stripeFinancial.sync(authorization, body?.establishment_id));
+  }
+
+  @Post("stripe-financial-summary")
+  async stripeFinancialSummary(
+    @Headers("authorization") authorization: string | undefined,
+    @Body() body: { establishment_id?: string; start_date?: string; end_date?: string },
+    @Res() res: Response,
+  ) {
+    await this.reply(res, () => this.stripeFinancial.summary(authorization, body || {}));
   }
 
   @Post("send-email-resend")

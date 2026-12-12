@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStripe } from "@/hooks/useStripe";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertCircle, Eye, EyeOff, Info } from "lucide-react";
+import { StripeWebhookSetupCard } from "@/components/stripe/StripeWebhookSetupCard";
 import { toast } from "sonner";
 
 interface StripeEstablishmentConfigDialogProps {
@@ -181,6 +182,8 @@ export const StripeEstablishmentConfigDialog = ({
               desenvolvimento e chaves de produção para ambiente real.
             </AlertDescription>
           </Alert>
+
+          <StripeWebhookSetupCard establishmentMode />
 
           <div className="flex items-center justify-between">
             <div>

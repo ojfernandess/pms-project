@@ -118,6 +118,33 @@ describe("operatingReportEngine", () => {
     expect(s.net).toBe(90);
   });
 
+  it("dashboard faturamento: líquido desconta taxas de portador no período", () => {
+    const report = computePeriodReport({
+      reservations: [
+        res({
+          id: "fee-1",
+          paymentStatus: "pending",
+          paidAmount: 0,
+          totalAmount: 300,
+          channelCommissionPct: 0,
+          ownerPct: 0,
+          checkinDate: "2026-03-10",
+          checkoutDate: "2026-03-13",
+          paymentCarrierFees: 21,
+        }),
+      ],
+      startDate: "2026-03-10",
+      endDate: "2026-03-12",
+      groupBy: "day",
+      billingMode: "stay_nights",
+      activeUnitCount: 1,
+    });
+    expect(report.billing.gross).toBe(300);
+    expect(report.billing.paymentCarrierFees).toBe(21);
+    const splitOnly = splitRevenue(300, 0, 0);
+    expect(report.billing.net).toBeCloseTo(splitOnly.net - 21, 2);
+  });
+
   it("enumera noites com check-out exclusivo e day-use = 1", () => {
     expect(enumerateStayNights("2026-03-10", "2026-03-13")).toEqual([
       "2026-03-10",

@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStripe, StripeGlobalConfig } from "@/hooks/useStripe";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertCircle, Eye, EyeOff } from "lucide-react";
+import { StripeWebhookSetupCard } from "@/components/stripe/StripeWebhookSetupCard";
 
 interface StripeGlobalConfigDialogProps {
   open: boolean;
@@ -86,6 +87,8 @@ export const StripeGlobalConfigDialog = ({
               estabelecimentos poderão configurar suas próprias contas Stripe.
             </AlertDescription>
           </Alert>
+
+          <StripeWebhookSetupCard />
 
           <div className="flex items-center justify-between">
             <div>

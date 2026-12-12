@@ -146,14 +146,13 @@ export class StripeWebhookService {
 
       const globalConfig = await this.singleGlobalConfig();
       const isTestMode = globalConfig?.test_mode ?? true;
-      const webhookSecret = isTestMode ? globalConfig?.webhook_secret_test : globalConfig?.webhook_secret_live;
-      if (!webhookSecret) {
-        return { status: 400, body: { error: "Webhook secret not configured" } };
-      }
 
       let event: StripeEvent;
+      let verifiedEstablishmentId: string | undefined;
       try {
-        event = this.constructEvent(rawBody, signature, webhookSecret);
+        const verified = await this.verifyWebhookSignature(rawBody, signature, globalConfig);
+        event = verified.event;
+        verifiedEstablishmentId = verified.establishmentId;
       } catch (error) {
         console.error("Webhook signature verification failed");
         return { status: 400, body: { error: `Webhook Error: ${this.errorText(error)}` } };
@@ -183,6 +182,7 @@ export class StripeWebhookService {
             data: {
               stripe_event_id: event.id,
               event_type: event.type,
+              establishment_id: verifiedEstablishmentId ?? null,
               payload: event as unknown as Prisma.InputJsonValue,
               processed: false,
             },
@@ -220,9 +220,14 @@ export class StripeWebhookService {
         }
 
         if (webhookId) {
+          const establishmentId = await this.resolveEstablishmentIdForEvent(event, verifiedEstablishmentId);
           await this.prisma.stripe_webhooks.update({
             where: { id: webhookId },
-            data: { processed: true, processed_at: new Date() },
+            data: {
+              processed: true,
+              processed_at: new Date(),
+              ...(establishmentId ? { establishment_id: establishmentId } : {}),
+            },
           });
         }
       } catch (error) {
@@ -2043,6 +2048,94 @@ export class StripeWebhookService {
     const result = rows[0]?.result;
     if (typeof result === "string") return JSON.parse(result) as { success?: boolean; reservation_id?: string; error?: string };
     return (result as { success?: boolean; reservation_id?: string; error?: string }) || null;
+  }
+
+  private async verifyWebhookSignature(
+    rawBody: string,
+    signature: string,
+    globalConfig: Awaited<ReturnType<StripeWebhookService["singleGlobalConfig"]>>,
+  ): Promise<{ event: StripeEvent; establishmentId?: string }> {
+    type SecretCandidate = { secret: string; establishmentId?: string };
+    const candidates: SecretCandidate[] = [];
+    const seen = new Set<string>();
+
+    const push = (secret: string | null | undefined, establishmentId?: string) => {
+      const trimmed = secret?.trim();
+      if (!trimmed || seen.has(trimmed)) return;
+      seen.add(trimmed);
+      candidates.push({ secret: trimmed, establishmentId });
+    };
+
+    push(globalConfig?.webhook_secret_test);
+    push(globalConfig?.webhook_secret_live);
+
+    const establishmentConfigs = await this.prisma.stripe_establishment_config.findMany({
+      where: {
+        OR: [
+          { webhook_secret_test: { not: null } },
+          { webhook_secret_live: { not: null } },
+        ],
+      },
+      select: {
+        establishment_id: true,
+        webhook_secret_test: true,
+        webhook_secret_live: true,
+      },
+    });
+    for (const row of establishmentConfigs) {
+      push(row.webhook_secret_test, row.establishment_id);
+      push(row.webhook_secret_live, row.establishment_id);
+    }
+
+    if (!candidates.length) {
+      throw new Error("Webhook secret not configured");
+    }
+
+    let lastError: unknown;
+    for (const candidate of candidates) {
+      try {
+        const event = this.constructEvent(rawBody, signature, candidate.secret);
+        return { event, establishmentId: candidate.establishmentId };
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("Webhook signature verification failed");
+  }
+
+  private async resolveEstablishmentIdForEvent(
+    event: StripeEvent,
+    verifiedEstablishmentId?: string,
+  ): Promise<string | undefined> {
+    if (verifiedEstablishmentId) return verifiedEstablishmentId;
+    const obj = event.data.object;
+    const metadata =
+      obj && typeof obj === "object" && obj.metadata && typeof obj.metadata === "object"
+        ? (obj.metadata as Record<string, string>)
+        : undefined;
+    if (metadata?.establishment_id) return metadata.establishment_id;
+
+    let paymentIntentId: string | undefined;
+    if (typeof obj.id === "string" && obj.id.startsWith("pi_")) {
+      paymentIntentId = obj.id;
+    } else if (typeof obj.payment_intent === "string") {
+      paymentIntentId = obj.payment_intent;
+    } else if (
+      obj.payment_intent &&
+      typeof obj.payment_intent === "object" &&
+      typeof (obj.payment_intent as { id?: string }).id === "string"
+    ) {
+      paymentIntentId = (obj.payment_intent as { id: string }).id;
+    }
+
+    if (paymentIntentId) {
+      const payment = await this.prisma.stripe_payments.findUnique({
+        where: { stripe_payment_intent_id: paymentIntentId },
+        select: { establishment_id: true },
+      });
+      if (payment?.establishment_id) return payment.establishment_id;
+    }
+    return undefined;
   }
 
   private constructEvent(payload: string, header: string, secret: string): StripeEvent {

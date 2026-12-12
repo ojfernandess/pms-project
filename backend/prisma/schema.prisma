@@ -2013,6 +2013,7 @@ model establishments {
   stripe_payments                           stripe_payments[]
   stripe_refunds                            stripe_refunds[]
   stripe_webhooks                           stripe_webhooks[]
+  stripe_balance_transactions               stripe_balance_transactions[]
   web_checkin                               web_checkin[]
   reservation_import_jobs                   reservation_import_jobs[]
   user_establishment_preferences            user_establishment_preferences[]
@@ -3164,6 +3165,7 @@ model reservations {
   stripe_payment_methods                        stripe_payment_methods[]
   stripe_payments                               stripe_payments[]
   stripe_refunds                                stripe_refunds[]
+  stripe_balance_transactions                   stripe_balance_transactions[]
   web_checkin                                   web_checkin?
 
   @@index([cancelled_at], map: "idx_reservations_cancelled_at")
@@ -3535,7 +3537,8 @@ model stripe_payments {
   clients                  clients?         @relation(fields: [guest_id], references: [id], onUpdate: NoAction)
   quotes                   quotes?          @relation(fields: [quote_id], references: [id], onUpdate: NoAction)
   reservations             reservations?    @relation(fields: [reservation_id], references: [id], onUpdate: NoAction)
-  stripe_refunds           stripe_refunds[]
+  stripe_refunds                stripe_refunds[]
+  stripe_balance_transactions   stripe_balance_transactions[]
 
   @@index([establishment_id], map: "idx_stripe_payments_establishment")
   @@index([guest_id], map: "idx_stripe_payments_guest")
@@ -3589,6 +3592,37 @@ model stripe_webhooks {
   @@index([establishment_id], map: "idx_stripe_webhooks_establishment")
   @@index([stripe_event_id], map: "idx_stripe_webhooks_event_id")
   @@index([processed], map: "idx_stripe_webhooks_processed")
+  @@schema("public")
+}
+
+/// Movimentos de saldo sincronizados da API Stripe (bruto, taxa, líquido).
+model stripe_balance_transactions {
+  id                            String           @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  establishment_id              String           @db.Uuid
+  stripe_balance_transaction_id String           @unique
+  stripe_source_id              String?
+  stripe_payout_id              String?
+  reservation_id                String?          @db.Uuid
+  stripe_payment_id             String?          @db.Uuid
+  type                          String
+  amount                        BigInt
+  fee                           BigInt           @default(0)
+  net                           BigInt
+  currency                      String           @default("brl")
+  description                   String?
+  stripe_created                DateTime         @db.Timestamptz(6)
+  available_on                  DateTime?        @db.Timestamptz(6)
+  metadata                      Json?
+  created_at                    DateTime         @default(now()) @db.Timestamptz(6)
+  updated_at                    DateTime         @default(now()) @db.Timestamptz(6)
+  establishments                establishments   @relation(fields: [establishment_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reservations                  reservations?    @relation(fields: [reservation_id], references: [id], onUpdate: NoAction)
+  stripe_payments               stripe_payments? @relation(fields: [stripe_payment_id], references: [id], onUpdate: NoAction)
+
+  @@index([establishment_id], map: "idx_stripe_balance_tx_establishment")
+  @@index([stripe_created], map: "idx_stripe_balance_tx_created")
+  @@index([reservation_id], map: "idx_stripe_balance_tx_reservation")
+  @@index([type], map: "idx_stripe_balance_tx_type")
   @@schema("public")
 }
 

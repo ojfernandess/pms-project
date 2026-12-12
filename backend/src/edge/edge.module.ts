@@ -28,6 +28,7 @@ import { RenderHtmlService } from "./render-html.service";
 import { SitemapService } from "./sitemap.service";
 import { FnrhService } from "./fnrh.service";
 import { StripePaymentsService } from "./stripe-payments.service";
+import { StripeFinancialService } from "./stripe-financial.service";
 import { StripeWebhookService } from "./stripe-webhook.service";
 import { HealthCheckService } from "./health-check.service";
 import { RobotsService } from "./robots.service";
@@ -50,6 +51,7 @@ import { CrmModule } from "../crm/crm.module";
     RatesDashboardService,
     CompanyWebhookService,
     StripePaymentsService,
+    StripeFinancialService,
     EmailDispatchService,
     RatesWorkerService,
     RenderHtmlService,
@@ -73,6 +75,12 @@ import { CrmModule } from "../crm/crm.module";
     ApplyDynamicPricingRulesService,
     PlatformDomainsService,
   ],
-  exports: [DailyDigestService, CheckoutRemindersService, AutoCheckoutService, PlatformDomainsService],
+  exports: [
+    DailyDigestService,
+    CheckoutRemindersService,
+    AutoCheckoutService,
+    StripeFinancialService,
+    PlatformDomainsService,
+  ],
 })
 export class EdgeModule {}

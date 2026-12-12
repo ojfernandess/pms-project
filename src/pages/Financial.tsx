@@ -51,6 +51,7 @@ import { ServiceFeeDialog } from "@/components/financial/ServiceFeeDialog";
 import { ClosingReport } from "@/components/financial/ClosingReport";
 import { OperatingFinancialReport } from "@/components/financial/OperatingFinancialReport";
 import { SalesBillingDashboard } from "@/components/financial/SalesBillingDashboard";
+import { StripeFinancialDashboard } from "@/components/financial/StripeFinancialDashboard";
 import { CorporateBillingDashboard } from "@/components/financial/CorporateBillingDashboard";
 import { AccountsReceivableList } from "@/components/financial/AccountsReceivableList";
 import { AccountsPayableList } from "@/components/financial/AccountsPayableList";
@@ -652,6 +653,7 @@ const Financial = () => {
               <TabsTrigger value="cashflow">Fluxo de Caixa</TabsTrigger>
               <TabsTrigger value="invoices">Faturas</TabsTrigger>
               <TabsTrigger value="reconciliation">Conciliação</TabsTrigger>
+              <TabsTrigger value="stripe_extrato">Extrato Stripe</TabsTrigger>
               <TabsTrigger value="refunds">Estornos</TabsTrigger>
               <TabsTrigger value="payments">Pagamentos</TabsTrigger>
               <TabsTrigger value="carriers">Portadores</TabsTrigger>
@@ -660,6 +662,10 @@ const Financial = () => {
 
             <TabsContent value="faturamento_vendas" className="space-y-4">
               <SalesBillingDashboard />
+            </TabsContent>
+
+            <TabsContent value="stripe_extrato" className="space-y-4">
+              <StripeFinancialDashboard />
             </TabsContent>
 
             <TabsContent value="faturamento_corporativo" className="space-y-4">

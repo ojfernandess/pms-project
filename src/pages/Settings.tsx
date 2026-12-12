@@ -27,6 +27,7 @@ import { toast } from "sonner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { StripeEstablishmentConfigDialog } from "@/components/stripe/StripeEstablishmentConfigDialog";
+import { StripeWebhookSetupCard } from "@/components/stripe/StripeWebhookSetupCard";
 import { useStripe } from "@/hooks/useStripe";
 import { useCurrentEmployeeRole } from "@/hooks/useEmployees";
 import { useIsSuperAdmin } from "@/hooks/useUsers";
@@ -2583,6 +2584,10 @@ const StripeSettingsTab = () => {
             {establishmentConfig?.is_enabled ? "Editar Configuração" : "Configurar Stripe"}
           </Button>
         </div>
+
+        {globalConfig?.is_enabled && (
+          <StripeWebhookSetupCard establishmentMode />
+        )}
 
         {!globalConfig?.is_enabled && (
           <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">

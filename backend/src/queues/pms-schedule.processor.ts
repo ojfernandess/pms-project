@@ -3,6 +3,7 @@ import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { Job, Queue } from "bullmq";
 import { CheckoutRemindersService } from "../edge/checkout-reminders.service";
 import { AutoCheckoutService } from "../edge/auto-checkout.service";
+import { StripeFinancialService } from "../edge/stripe-financial.service";
 import { DailyDigestService } from "../edge/daily-digest.service";
 import { BookingEngineInfraSyncService } from "../infra/booking-engine-infra-sync.service";
 import { BookingEngineCorsCacheService } from "../infra/booking-engine-cors-cache.service";
@@ -18,6 +19,7 @@ export class PmsScheduleProcessor extends WorkerHost implements OnModuleInit {
     private readonly digest: DailyDigestService,
     private readonly checkout: CheckoutRemindersService,
     private readonly autoCheckout: AutoCheckoutService,
+    private readonly stripeFinancial: StripeFinancialService,
     private readonly bookingInfra: BookingEngineInfraSyncService,
     private readonly bookingCors: BookingEngineCorsCacheService,
   ) {
@@ -28,6 +30,11 @@ export class PmsScheduleProcessor extends WorkerHost implements OnModuleInit {
     await this.queue.upsertJobScheduler("daily-digest", { pattern: "0 * * * *" }, { name: "daily-digest", data: {} });
     await this.queue.upsertJobScheduler("checkout-reminders", { pattern: "0 12 * * *" }, { name: "checkout-reminders", data: {} });
     await this.queue.upsertJobScheduler("auto-checkout", { pattern: "*/5 * * * *" }, { name: "auto-checkout", data: {} });
+    await this.queue.upsertJobScheduler(
+      "stripe-balance-sync",
+      { pattern: "0 * * * *" },
+      { name: "stripe-balance-sync", data: {} },
+    );
     await this.queue.upsertJobScheduler(
       "booking-engine-infra-sync",
       { pattern: "*/15 * * * *" },
@@ -44,6 +51,7 @@ export class PmsScheduleProcessor extends WorkerHost implements OnModuleInit {
     if (job.name === "daily-digest") return this.digest.schedule();
     if (job.name === "checkout-reminders") return this.checkout.run({ days: 1, hints: {} });
     if (job.name === "auto-checkout") return this.autoCheckout.run();
+    if (job.name === "stripe-balance-sync") return this.stripeFinancial.syncAllEstablishments();
     if (job.name === "booking-engine-infra-sync") {
       const reason = typeof job.data?.reason === "string" ? job.data.reason : "job";
       return this.bookingInfra.syncBookingEngineTraefik({ reason });
