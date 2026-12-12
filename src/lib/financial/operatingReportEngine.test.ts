@@ -69,6 +69,7 @@ function res(partial: Partial<NormalizedReservation> & Pick<NormalizedReservatio
     channelCommissionPct: 10,
     ownerPct: 50,
     paymentCarrierFees: 0,
+    stripePaymentNet: 0,
     otaChannelName: "",
     otaPartnerKey: "",
     otaSourceChannelName: "",
@@ -109,6 +110,25 @@ describe("operatingReportEngine", () => {
     );
     expect(rows[0].paymentCarrierFees).toBe(20);
     expect(rows[0].net).toBeLessThan(1000);
+  });
+
+  it("analítico vendas: expõe líquido Stripe na linha", () => {
+    const rows = computeSalesAnalyticRows(
+      [
+        analytic({
+          id: "stripe-1",
+          createdAtDate: "2026-11-02",
+          totalAmount: 500,
+          paymentCarrierFees: 15,
+          stripePaymentNet: 485,
+          paymentCarrierLabel: "STRIPE - Stripe - Gateway de Pagamento",
+        }),
+      ],
+      "2026-11-01",
+      "2026-11-30",
+    );
+    expect(rows[0].stripePaymentNet).toBe(485);
+    expect(rows[0].paymentCarrierFees).toBe(15);
   });
 
   it("divide receita na ordem comissão → proprietário → líquido", () => {

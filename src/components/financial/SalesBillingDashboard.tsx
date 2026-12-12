@@ -175,6 +175,14 @@ export function SalesBillingDashboard() {
     [report],
   );
 
+  const stripePaymentNetTotal = useMemo(() => {
+    if (!report?.salesAnalytic?.length) return 0;
+    return report.salesAnalytic.reduce((sum, row) => {
+      if (row.paymentCarrierFees <= 0 || row.stripePaymentNet <= 0) return sum;
+      return sum + row.stripePaymentNet;
+    }, 0);
+  }, [report?.salesAnalytic]);
+
   const billingModeLabel =
     applied?.billingMode === "stay_nights" ? "Período (PMS)" : "Pagamento / check-in";
   const cleaningModeLabel =
@@ -336,6 +344,15 @@ export function SalesBillingDashboard() {
             { label: "Receita líquida", value: formatCurrency(report.period.billing.net), primary: true },
             { label: "Diárias no período", value: String(report.period.billing.billedNights) },
             { label: "Repasse proprietário", value: formatCurrency(report.period.billing.ownerShare) },
+            ...(stripePaymentNetTotal > 0
+              ? [
+                  {
+                    label: "Líquido Stripe (recebido)",
+                    value: formatCurrency(stripePaymentNetTotal),
+                    hint: "Pagamentos Stripe após taxas (extrato sincronizado)",
+                  },
+                ]
+              : []),
             { label: "Reservas no faturamento", value: String(report.period.billing.reservationCount) },
             {
               label: "Diária média (vendas)",

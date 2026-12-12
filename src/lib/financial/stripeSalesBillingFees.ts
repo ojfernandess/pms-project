@@ -32,6 +32,10 @@ export function paymentTypeRow(payment: PmsPaymentFeeInput): PaymentTypeFeeField
 }
 
 /** Pagamento registrado pelo webhook Stripe (`registerStripePaymentInPms`). */
+export function isStripePaymentCarrierLabel(label: string | null | undefined): boolean {
+  return String(label || "").toUpperCase().includes("STRIPE");
+}
+
 export function isStripePmsPayment(payment: PmsPaymentFeeInput): boolean {
   const notes = String(payment.notes || "");
   if (notes.includes("[STRIPE]")) return true;

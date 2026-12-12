@@ -21,6 +21,7 @@ import { FileSpreadsheet } from "lucide-react";
 import { toast } from "sonner";
 import { exportToCSV, exportToXLSX, formatCurrency, toFiniteNumber } from "@/lib/financialUtils";
 import type { BillingAnalyticRow, SalesAnalyticRow } from "@/lib/financial/operatingReportEngine";
+import { isStripePaymentCarrierLabel } from "@/lib/financial/stripeSalesBillingFees";
 
 type AnalyticMode = "vendas" | "faturamento";
 
@@ -44,8 +45,20 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
           gross: acc.gross + r.grossTotal,
           net: acc.net + r.net,
           carrierFees: acc.carrierFees + r.paymentCarrierFees,
+          stripeNet: acc.stripeNet + r.stripePaymentNet,
         }),
-        { lodging: 0, cleaning: 0, gross: 0, net: 0, carrierFees: 0 },
+        { lodging: 0, cleaning: 0, gross: 0, net: 0, carrierFees: 0, stripeNet: 0 },
+      ),
+    [salesRows],
+  );
+
+  const showStripeNetColumn = useMemo(
+    () =>
+      salesRows.some(
+        (r) =>
+          r.stripePaymentNet > 0 &&
+          r.paymentCarrierFees > 0 &&
+          (isStripePaymentCarrierLabel(r.paymentCarrierLabel) || r.stripePaymentNet > 0),
       ),
     [salesRows],
   );
@@ -86,6 +99,8 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
         Total_diarias_mais_limpeza: r.grossTotal,
         Diaria_media_hospedagem: r.adr,
         Taxas_portador: r.paymentCarrierFees,
+        Liquido_Stripe_recebido:
+          r.paymentCarrierFees > 0 && r.stripePaymentNet > 0 ? r.stripePaymentNet : "",
         Liquido: r.net,
       }));
     }
@@ -130,7 +145,10 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
           <h3 className="text-lg font-semibold">Analítico</h3>
           <p className="text-xs text-muted-foreground">
             Detalhe linha a linha conforme o critério selecionado ({periodLabel}). Líquido de vendas:
-            comissão canal, repasse proprietário e taxas de Portadores (cartão).
+            comissão canal, repasse proprietário e taxas (Stripe real ou portador manual).{" "}
+            {showStripeNetColumn
+              ? "A coluna Líquido Stripe é o valor recebido na conta após a taxa da Stripe."
+              : null}
           </p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
@@ -181,6 +199,9 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                   <TableHead className="text-right">Total (diária + limpeza)</TableHead>
                   <TableHead className="text-right">Diária média</TableHead>
                   <TableHead className="text-right">Taxas portador</TableHead>
+                  {showStripeNetColumn ? (
+                    <TableHead className="text-right">Líquido Stripe</TableHead>
+                  ) : null}
                   <TableHead className="text-right">Líquido</TableHead>
                 </TableRow>
               </TableHeader>
@@ -204,19 +225,35 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                     <TableCell className="text-right">{formatCurrency(r.grossTotal)}</TableCell>
                     <TableCell className="text-right">{formatCurrency(r.adr)}</TableCell>
                     <TableCell className="text-right text-muted-foreground">
-                      {r.paymentCarrierFees > 0 ? formatCurrency(r.paymentCarrierFees) : "—"}
+                      {r.paymentCarrierFees > 0
+                        ? formatCurrency(r.paymentCarrierFees)
+                        : "—"}
                     </TableCell>
+                    {showStripeNetColumn ? (
+                      <TableCell className="text-right font-medium text-emerald-700 dark:text-emerald-400">
+                        {r.paymentCarrierFees > 0 && r.stripePaymentNet > 0
+                          ? formatCurrency(r.stripePaymentNet)
+                          : "—"}
+                      </TableCell>
+                    ) : null}
                     <TableCell className="text-right">{formatCurrency(r.net)}</TableCell>
                   </TableRow>
                 ))}
                 <TableRow className="bg-muted/50 font-semibold">
-                  <TableCell colSpan={11}>Total conferido ({salesRows.length} reserva(s))</TableCell>
+                  <TableCell colSpan={showStripeNetColumn ? 12 : 11}>
+                    Total conferido ({salesRows.length} reserva(s))
+                  </TableCell>
                   <TableCell />
                   <TableCell className="text-right">{formatCurrency(salesTotals.lodging)}</TableCell>
                   <TableCell className="text-right">{formatCurrency(salesTotals.cleaning)}</TableCell>
                   <TableCell className="text-right">{formatCurrency(salesTotals.gross)}</TableCell>
                   <TableCell />
                   <TableCell className="text-right">{formatCurrency(salesTotals.carrierFees)}</TableCell>
+                  {showStripeNetColumn ? (
+                    <TableCell className="text-right text-emerald-700 dark:text-emerald-400">
+                      {formatCurrency(salesTotals.stripeNet)}
+                    </TableCell>
+                  ) : null}
                   <TableCell className="text-right">{formatCurrency(salesTotals.net)}</TableCell>
                 </TableRow>
               </TableBody>

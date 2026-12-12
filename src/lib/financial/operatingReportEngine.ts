@@ -57,6 +57,8 @@ export type NormalizedReservation = {
   ownerPct: number;
   /** Taxas de cartão/portador (payment_types) nos pagamentos da reserva. */
   paymentCarrierFees: number;
+  /** Pagamentos Stripe líquidos (valor pago − taxa Stripe real). */
+  stripePaymentNet: number;
   otaChannelName: string;
   otaPartnerKey: string;
   otaSourceChannelName: string;
@@ -1009,6 +1011,8 @@ export type SalesAnalyticRow = {
   adr: number;
   net: number;
   paymentCarrierFees: number;
+  /** Valor que entra na conta Stripe após taxas (só pagamentos Stripe da reserva). */
+  stripePaymentNet: number;
   saleDateLabel: string;
   reservationDateLabel: string;
   expectedReceiptLabel: string;
@@ -1108,6 +1112,7 @@ export function computeSalesAnalyticRows(
       adr: adr(lodgingGross, nights),
       net,
       paymentCarrierFees: carrierFees,
+      stripePaymentNet: Number(r.stripePaymentNet) || 0,
       saleDateLabel: formatAnalyticDateOnly(r.createdAtDate),
       reservationDateLabel: formatAnalyticDateOnly(r.createdAtDate),
       expectedReceiptLabel: formatAnalyticDateOnly(r.expectedReceiptDate),

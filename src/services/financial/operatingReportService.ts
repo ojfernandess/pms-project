@@ -39,6 +39,7 @@ import {
   allocateStripeFeesToPmsPayments,
   extractStripePaymentIntentId,
   isStripePmsPayment,
+  isStripePmsPayment,
   resolvePaymentProcessingFee,
   stripeBalanceFeeToCurrency,
 } from "@/lib/financial/stripeSalesBillingFees";
@@ -333,6 +334,7 @@ async function loadPaymentsAndRefunds(
   const firstPaymentByReservation = new Map<string, string>();
   const carrierLabelByReservation = new Map<string, string>();
   const carrierNetAmountByReservation = new Map<string, number>();
+  const stripePaymentNetByReservation = new Map<string, number>();
   const extraReservationIds: string[] = [];
 
   const payments: any[] = [];
@@ -409,6 +411,13 @@ async function loadPaymentsAndRefunds(
     if (fee > 0) {
       carrierFeesByReservation.set(rid, (carrierFeesByReservation.get(rid) || 0) + fee);
     }
+    if (isStripePmsPayment(p) && net > 0) {
+      const stripeNet = Math.max(0, net - fee);
+      stripePaymentNetByReservation.set(
+        rid,
+        (stripePaymentNetByReservation.get(rid) || 0) + stripeNet,
+      );
+    }
     if (pd && net > 0) {
       const prev = firstPaymentByReservation.get(rid);
       if (!prev || pd < prev) firstPaymentByReservation.set(rid, pd);
@@ -440,6 +449,7 @@ async function loadPaymentsAndRefunds(
     carrierFeesByReservation,
     firstPaymentByReservation,
     carrierLabelByReservation,
+    stripePaymentNetByReservation,
     extraReservationIds: [...new Set(extraReservationIds)],
   };
 }
@@ -504,6 +514,7 @@ async function normalizeReservations(
     carrierFeesByReservation,
     firstPaymentByReservation,
     carrierLabelByReservation,
+    stripePaymentNetByReservation,
     extraReservationIds,
   } = await loadPaymentsAndRefunds(
     ids,
@@ -613,6 +624,7 @@ async function normalizeReservations(
     channelCommissionPct,
     ownerPct: r.room_id ? ownerByRoom.get(r.room_id) || 0 : 0,
     paymentCarrierFees: carrierFeesByReservation.get(r.id) || 0,
+    stripePaymentNet: stripePaymentNetByReservation.get(r.id) || 0,
     otaChannelName: otaChannelName,
     otaPartnerKey: partner || "",
     otaSourceChannelName: otaSource,
