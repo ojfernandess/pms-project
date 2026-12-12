@@ -34,8 +34,14 @@ import {
   type SalesAnalyticRow,
   adr,
   formatSalesChannelDisplay,
-  paymentCarrierFeeAmount,
 } from "@/lib/financial/operatingReportEngine";
+import {
+  allocateStripeFeesToPmsPayments,
+  extractStripePaymentIntentId,
+  isStripePmsPayment,
+  resolvePaymentProcessingFee,
+  stripeBalanceFeeToCurrency,
+} from "@/lib/financial/stripeSalesBillingFees";
 import { PARKING_FEE_KIND } from "@/lib/parkingFeeConfig";
 import {
   parseHotelOtaFinancialSettings,
@@ -210,6 +216,112 @@ async function loadReservationsOverlapping(
   return [...unique.values()];
 }
 
+const PAYMENT_SELECT =
+  "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, carrier_id, notes, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee), payment_carriers(code, description)";
+
+async function loadStripeFeeMaps(reservationIds: string[]) {
+  const feeByIntent = new Map<string, number>();
+  const feeByReservation = new Map<string, number>();
+  const intentByStripePaymentId = new Map<string, string>();
+
+  if (!reservationIds.length) {
+    return { feeByIntent, feeByReservation };
+  }
+
+  const stripePayments: Array<{
+    id: string;
+    reservation_id: string | null;
+    stripe_payment_intent_id: string;
+  }> = [];
+
+  for (let i = 0; i < reservationIds.length; i += 200) {
+    const chunk = reservationIds.slice(i, i + 200);
+    const { data, error } = await supabase
+      .from("stripe_payments")
+      .select("id, reservation_id, stripe_payment_intent_id")
+      .in("reservation_id", chunk)
+      .in("status", ["succeeded", "partially_refunded", "refunded"]);
+    if (error) throw new Error(error.message);
+    for (const row of data || []) {
+      stripePayments.push(row as typeof stripePayments[number]);
+      if (row.id && row.stripe_payment_intent_id) {
+        intentByStripePaymentId.set(String(row.id), String(row.stripe_payment_intent_id));
+      }
+    }
+  }
+
+  for (let i = 0; i < reservationIds.length; i += 200) {
+    const chunk = reservationIds.slice(i, i + 200);
+    const { data, error } = await supabase
+      .from("stripe_balance_transactions")
+      .select("fee, stripe_payment_id, stripe_source_id, reservation_id")
+      .in("reservation_id", chunk);
+    if (error) {
+      if (/stripe_balance_transactions|does not exist|não encontrada/i.test(error.message)) {
+        break;
+      }
+      throw new Error(error.message);
+    }
+    for (const row of data || []) {
+      const fee = stripeBalanceFeeToCurrency((row as { fee?: number | string }).fee);
+      if (!(fee > 0)) continue;
+      const rid = String((row as { reservation_id?: string }).reservation_id || "");
+      if (rid) feeByReservation.set(rid, (feeByReservation.get(rid) || 0) + fee);
+
+      const spId = String((row as { stripe_payment_id?: string }).stripe_payment_id || "");
+      const intent =
+        (spId ? intentByStripePaymentId.get(spId) : undefined) ||
+        (() => {
+          const source = String((row as { stripe_source_id?: string }).stripe_source_id || "");
+          return source.startsWith("pi_") ? source : null;
+        })();
+      if (intent) feeByIntent.set(intent, (feeByIntent.get(intent) || 0) + fee);
+    }
+  }
+
+  return { feeByIntent, feeByReservation };
+}
+
+function buildStripeFeeByPmsPaymentId(
+  payments: any[],
+  refundedByPayment: Map<string, number>,
+  feeByIntent: Map<string, number>,
+  feeByReservation: Map<string, number>,
+): Map<string, number> {
+  const byPaymentId = new Map<string, number>();
+  const stripeByReservation = new Map<
+    string,
+    Array<{ id: string; net: number; intentId: string | null }>
+  >();
+
+  for (const p of payments) {
+    if (!isStripePmsPayment(p)) continue;
+    const rid = String(p.reservation_id || "");
+    if (!rid) continue;
+    const net = Number(p.amount || 0) - (refundedByPayment.get(p.id) || 0);
+    const list = stripeByReservation.get(rid) || [];
+    list.push({
+      id: String(p.id),
+      net,
+      intentId: extractStripePaymentIntentId(p.notes),
+    });
+    stripeByReservation.set(rid, list);
+  }
+
+  for (const [rid, rows] of stripeByReservation) {
+    const allocated = allocateStripeFeesToPmsPayments(
+      rows,
+      feeByIntent,
+      feeByReservation.get(rid) || 0,
+    );
+    for (const [paymentId, fee] of allocated) {
+      byPaymentId.set(paymentId, fee);
+    }
+  }
+
+  return byPaymentId;
+}
+
 async function loadPaymentsAndRefunds(
   reservationIds: string[],
   establishmentIds: string[],
@@ -230,9 +342,7 @@ async function loadPaymentsAndRefunds(
       const chunk = reservationIds.slice(i, i + 200);
       const { data, error } = await supabase
         .from("payments")
-        .select(
-          "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, carrier_id, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee), payment_carriers(code, description)",
-        )
+        .select(PAYMENT_SELECT)
         .in("reservation_id", chunk);
       if (error) throw new Error(error.message);
       payments.push(...(data || []));
@@ -242,9 +352,7 @@ async function loadPaymentsAndRefunds(
   if (extraPaymentStart && extraPaymentEnd && establishmentIds.length) {
     const { data, error } = await supabase
       .from("payments")
-      .select(
-        "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, carrier_id, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee), payment_carriers(code, description)",
-      )
+      .select(PAYMENT_SELECT)
       .in("establishment_id", establishmentIds)
       .gte("payment_date", `${extraPaymentStart}T00:00:00`)
       .lte("payment_date", `${extraPaymentEnd}T23:59:59.999`);
@@ -271,6 +379,18 @@ async function loadPaymentsAndRefunds(
     }
   }
 
+  const allReservationIdsForStripe = [...new Set([
+    ...reservationIds,
+    ...payments.map((p) => String(p.reservation_id || "")).filter(Boolean),
+  ])];
+  const { feeByIntent, feeByReservation } = await loadStripeFeeMaps(allReservationIdsForStripe);
+  const stripeFeeByPaymentId = buildStripeFeeByPmsPaymentId(
+    payments,
+    refundedByPayment,
+    feeByIntent,
+    feeByReservation,
+  );
+
   const knownReservations = new Set(reservationIds);
   for (const p of payments) {
     const rid = String(p.reservation_id || "");
@@ -285,15 +405,7 @@ async function loadPaymentsAndRefunds(
     }
     const net = Number(p.amount || 0) - (refundedByPayment.get(p.id) || 0);
     netByReservation.set(rid, (netByReservation.get(rid) || 0) + net);
-    const paymentType = Array.isArray((p as any).payment_types)
-      ? (p as any).payment_types[0]
-      : (p as any).payment_types;
-    const fee = paymentCarrierFeeAmount(
-      net > 0 ? net : Number(p.amount || 0),
-      String((p as any).payment_method || ""),
-      Number((p as any).installments) || 1,
-      paymentType,
-    );
+    const fee = resolvePaymentProcessingFee(p, net, stripeFeeByPaymentId);
     if (fee > 0) {
       carrierFeesByReservation.set(rid, (carrierFeesByReservation.get(rid) || 0) + fee);
     }

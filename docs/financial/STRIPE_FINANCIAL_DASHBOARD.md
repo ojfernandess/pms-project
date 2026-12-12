@@ -1,6 +1,6 @@
 # Dashboard financeiro Stripe (referência para o PMS)
 
-Escopo: estabelecimentos com **Stripe ativo** (`stripe_establishment_config`). Hoje o PMS grava cobranças em `stripe_payments` / webhook, mas **não** sincroniza taxas Stripe nem extrato de saldo — o líquido em **Faturamento de vendas** usa taxas de **Portadores** (`payment_types`), não a taxa real da Stripe.
+Escopo: estabelecimentos com **Stripe ativo** (`stripe_establishment_config`). O PMS grava cobranças em `stripe_payments` / webhook e sincroniza taxas via `stripe_balance_transactions`; o **Faturamento de vendas** usa taxa Stripe real para pagamentos `[STRIPE]` e portadores manuais para os demais.
 
 ## Fonte de verdade para valores que entram e saem
 
@@ -40,9 +40,11 @@ Chamadas de API em nome da conta conectada usam o header `Stripe-Account: acct_x
 4. **Webhook multi-tenant:** URL única `POST /functions/v1/stripe-webhook`; verificação com secret global e, em fallback, secrets por estabelecimento; roteamento por `stripe_payments` / metadata `establishment_id`.
 5. **Configurações:** `StripeWebhookSetupCard` na aba Stripe (estabelecimento), diálogos Super Admin e estabelecimento.
 
-### Pendente (opcional)
+### Faturamento de vendas
 
-- Vincular taxa Stripe ao líquido do **Faturamento de vendas** quando o pagamento for Stripe (hoje portadores manuais em `payment_types`).
+- Pagamentos com portador **STRIPE** ou notas `[STRIPE]` usam a taxa real de `stripe_balance_transactions` (soma `fee` por `payment_intent` / reserva), não o % manual de `payment_types`.
+- Se o extrato ainda não foi sincronizado, a taxa Stripe no relatório fica **0** até o job `stripe-balance-sync` ou o botão em Financeiro → Extrato Stripe.
+- Demais portadores continuam com `paymentCarrierFeeAmount` (taxas configuradas em Portadores).
 
 ## Referências de código
 
