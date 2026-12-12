@@ -10,6 +10,11 @@ export class SchemaReadinessService implements OnModuleInit {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  /** Garante DDL do extrato Stripe (idempotente). Pode ser chamado antes de sync manual. */
+  async ensureStripeBalanceTransactions(): Promise<void> {
+    await this.applyStripeBalanceTransactionsTable();
+  }
+
   async onModuleInit(): Promise<void> {
     try {
       const rows = await this.prisma.$queryRaw<
@@ -37,6 +42,7 @@ export class SchemaReadinessService implements OnModuleInit {
       await this.applyPlatformCustomDomainsTable();
       await this.applyRoomCategoryPublicPricingPlanColumns();
       await this.applyPaymentsIsRefundColumn();
+      await this.applyStripeBalanceTransactionsTable();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Validacao de schema falhou: ${message}`);
@@ -173,6 +179,80 @@ export class SchemaReadinessService implements OnModuleInit {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Não foi possível garantir payments.is_refund: ${message}`);
+    }
+  }
+
+  private async applyStripeBalanceTransactionsTable(): Promise<void> {
+    if (!this.schemaReady) return;
+    try {
+      await this.prisma.$executeRawUnsafe(`
+        CREATE TABLE IF NOT EXISTS public.stripe_balance_transactions (
+          id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+          establishment_id UUID NOT NULL REFERENCES public.establishments(id) ON DELETE CASCADE,
+          stripe_balance_transaction_id TEXT NOT NULL,
+          stripe_source_id TEXT,
+          stripe_payout_id TEXT,
+          reservation_id UUID REFERENCES public.reservations(id) ON DELETE SET NULL,
+          stripe_payment_id UUID REFERENCES public.stripe_payments(id) ON DELETE SET NULL,
+          type TEXT NOT NULL,
+          amount BIGINT NOT NULL,
+          fee BIGINT NOT NULL DEFAULT 0,
+          net BIGINT NOT NULL,
+          currency TEXT NOT NULL DEFAULT 'brl',
+          description TEXT,
+          stripe_created TIMESTAMPTZ NOT NULL,
+          available_on TIMESTAMPTZ,
+          metadata JSONB,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          CONSTRAINT stripe_balance_transactions_stripe_id_unique UNIQUE (stripe_balance_transaction_id)
+        )
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS idx_stripe_balance_tx_establishment
+        ON public.stripe_balance_transactions(establishment_id)
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS idx_stripe_balance_tx_created
+        ON public.stripe_balance_transactions(stripe_created)
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS idx_stripe_balance_tx_reservation
+        ON public.stripe_balance_transactions(reservation_id)
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE INDEX IF NOT EXISTS idx_stripe_balance_tx_type
+        ON public.stripe_balance_transactions(type)
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.stripe_balance_transactions ENABLE ROW LEVEL SECURITY
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        DROP POLICY IF EXISTS "Users can read stripe balance transactions" ON public.stripe_balance_transactions
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE POLICY "Users can read stripe balance transactions"
+        ON public.stripe_balance_transactions FOR SELECT
+        TO authenticated
+        USING (
+          establishment_id IN (
+            SELECT establishment_id FROM public.employees
+            WHERE user_id = auth.uid()
+          )
+        )
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        DROP TRIGGER IF EXISTS update_stripe_balance_transactions_updated_at ON public.stripe_balance_transactions
+      `);
+      await this.prisma.$executeRawUnsafe(`
+        CREATE TRIGGER update_stripe_balance_transactions_updated_at
+        BEFORE UPDATE ON public.stripe_balance_transactions
+        FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column()
+      `);
+      this.logger.log("Tabela stripe_balance_transactions garantida (extrato financeiro Stripe).");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Não foi possível garantir tabela stripe_balance_transactions: ${message}`);
     }
   }
 

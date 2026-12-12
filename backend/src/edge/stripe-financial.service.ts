@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { StaffIdentityService } from "../auth/staff-identity.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { SchemaReadinessService } from "../prisma/schema-readiness.service";
 import { stripeRequest } from "./stripe-client";
 
 type BalanceTransaction = {
@@ -33,6 +34,7 @@ export class StripeFinancialService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly identity: StaffIdentityService,
+    private readonly schemaReadiness: SchemaReadinessService,
   ) {}
 
   async sync(
@@ -46,6 +48,8 @@ export class StripeFinancialService {
     if (!secretKey) {
       return { status: 400, body: { error: "Stripe não configurado ou chave secreta em falta" } };
     }
+
+    await this.schemaReadiness.ensureStripeBalanceTransactions();
 
     const createdGte = Math.floor(Date.now() / 1000) - SYNC_LOOKBACK_DAYS * 24 * 60 * 60;
     let startingAfter: string | undefined;
@@ -85,6 +89,8 @@ export class StripeFinancialService {
     const establishmentId = body.establishment_id;
     const authError = await this.requireAuth(authorization, establishmentId);
     if (authError) return authError;
+
+    await this.schemaReadiness.ensureStripeBalanceTransactions();
 
     const start = body.start_date ? new Date(`${body.start_date}T00:00:00.000Z`) : monthStart(new Date());
     const end = body.end_date ? new Date(`${body.end_date}T23:59:59.999Z`) : monthEnd(new Date());
@@ -173,6 +179,8 @@ export class StripeFinancialService {
 
   /** Chamado pelo worker sem JWT. */
   async syncAllEstablishments(): Promise<{ synced_establishments: number; total_rows: number }> {
+    await this.schemaReadiness.ensureStripeBalanceTransactions();
+
     const configs = await this.prisma.stripe_establishment_config.findMany({
       where: { is_enabled: true },
       select: { establishment_id: true },
