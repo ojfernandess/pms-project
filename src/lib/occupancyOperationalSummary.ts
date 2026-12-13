@@ -1,5 +1,13 @@
 import type { OccupancyOperationalSummary, RoomOccupancyData } from "@/hooks/useOccupancyMap";
 
+const VISUAL_OCCUPIED_STATUSES = new Set(["occupied", "last_day", "reserved"]);
+
+function roomCountsForOccupancyRate(room: RoomOccupancyData): boolean {
+  if (room.status === "maintenance" || room.status === "blocked") return false;
+  if (VISUAL_OCCUPIED_STATUSES.has(room.status)) return true;
+  return room.occupies_operational_night === true;
+}
+
 export function emptyOccupancyOperationalSummary(): OccupancyOperationalSummary {
   return {
     total_rooms: 0,
@@ -19,9 +27,7 @@ export function computeOccupancyOperationalSummary(
   processedRooms: RoomOccupancyData[],
 ): OccupancyOperationalSummary {
   const total = processedRooms.length;
-  const occupiedForRate = processedRooms.filter(
-    (r) => r.status === "occupied" || r.status === "last_day" || r.status === "reserved",
-  ).length;
+  const occupiedForRate = processedRooms.filter(roomCountsForOccupancyRate).length;
 
   return {
     total_rooms: total,

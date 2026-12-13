@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reservationCoversOperationalNight } from "@/hooks/useOccupancyMap";
+import { reservationCoversOperationalNight } from "@/lib/reservationOperationalNight";
 
 describe("reservationCoversOperationalNight", () => {
   it("ocupa a noite do check-in e não o dia do check-out", () => {

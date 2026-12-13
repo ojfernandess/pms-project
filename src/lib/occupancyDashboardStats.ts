@@ -25,7 +25,9 @@ function pct(count: number, total: number): number {
 /** Estatísticas para o dashboard de ocupação (mesma base da taxa_operacional do mapa). */
 export function computeOccupancyDashboardStats(rooms: RoomOccupancyData[]): OccupancyDashboardStats {
   const total = rooms.length;
-  const occupied = rooms.filter((r) => OCCUPIED_STATUSES.includes(r.status)).length;
+  const occupied = rooms.filter(
+    (r) => OCCUPIED_STATUSES.includes(r.status) || r.occupies_operational_night === true,
+  ).length;
   const available = rooms.filter((r) => r.status === "available").length;
   const maintenance = rooms.filter((r) => r.status === "maintenance").length;
   const blocked = rooms.filter((r) => r.status === "blocked").length;
