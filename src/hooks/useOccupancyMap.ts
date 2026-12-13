@@ -129,6 +129,114 @@ function getReservationOperationalType(
   return undefined;
 }
 
+function normalizeReservationDay(value: string | null | undefined): Date | null {
+  if (!value) return null;
+  const d = parseISO(String(value).slice(0, 10));
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
+
+/** Alinhado ao mapa de reservas: check-in inclusivo, check-out exclusivo no dia da saída. */
+export function reservationCoversOperationalNight(
+  res: { checkin_date?: string | null; checkout_date?: string | null },
+  dateStr: string,
+): boolean {
+  const checkin = normalizeReservationDay(res.checkin_date);
+  const checkout = normalizeReservationDay(res.checkout_date);
+  const day = normalizeReservationDay(dateStr);
+  if (!checkin || !checkout || !day) return false;
+  return checkin.getTime() <= day.getTime() && checkout.getTime() > day.getTime();
+}
+
+function assignReservationToRoom(
+  reservationsByRoom: Record<string, unknown>,
+  roomId: string,
+  reservation: unknown,
+  dateStr: string,
+) {
+  const res = reservation as { id: string; status: string; checkin_date?: string; room_id?: string };
+  const existing = reservationsByRoom[roomId] as { id: string; status: string; checkin_date?: string } | undefined;
+  if (!existing) {
+    reservationsByRoom[roomId] = reservation;
+    return;
+  }
+  const statusPriority: Record<string, number> = {
+    checkedin: 4,
+    confirmed: 3,
+    pending: 2,
+    unpaid: 2,
+    preregistration: 2,
+    blocked: 1,
+  };
+  const currentPriority = statusPriority[res.status] || 0;
+  const existingPriority = statusPriority[existing.status] || 0;
+  if (currentPriority > existingPriority) {
+    reservationsByRoom[roomId] = reservation;
+    return;
+  }
+  if (currentPriority === existingPriority && res.checkin_date && existing.checkin_date) {
+    const currentCheckin = normalizeReservationDay(res.checkin_date);
+    const existingCheckin = normalizeReservationDay(existing.checkin_date);
+    const selectedDateObj = normalizeReservationDay(dateStr);
+    if (!currentCheckin || !existingCheckin || !selectedDateObj) return;
+    const currentDiff = Math.abs(differenceInDays(currentCheckin, selectedDateObj));
+    const existingDiff = Math.abs(differenceInDays(existingCheckin, selectedDateObj));
+    if (currentDiff < existingDiff) reservationsByRoom[roomId] = reservation;
+  }
+}
+
+/** Reservas só com categoria (sem quarto) aparecem no mapa de ocupação em um quarto livre da mesma categoria. */
+function assignUnassignedReservationsToRooms(
+  roomsData: Array<{ id: string; category_id?: string | null; room_number?: string }>,
+  reservations: Array<{
+    id: string;
+    room_id?: string | null;
+    category_id?: string | null;
+    status?: string;
+    checkin_date?: string;
+    checkout_date?: string;
+  }>,
+  reservationsByRoom: Record<string, unknown>,
+  dateStr: string,
+) {
+  const roomsByCategory = new Map<string, typeof roomsData>();
+  for (const room of roomsData) {
+    const categoryId = room.category_id ? String(room.category_id) : "";
+    if (!categoryId) continue;
+    const list = roomsByCategory.get(categoryId) ?? [];
+    list.push(room);
+    roomsByCategory.set(categoryId, list);
+  }
+  for (const categoryRooms of roomsByCategory.values()) {
+    categoryRooms.sort((a, b) =>
+      String(a.room_number ?? "").localeCompare(String(b.room_number ?? ""), undefined, { numeric: true }),
+    );
+  }
+
+  const assignedReservationIds = new Set<string>();
+
+  const tryAssign = (res: (typeof reservations)[number]) => {
+    if (!res.category_id || res.room_id || res.status === "cancelled") return;
+    if (assignedReservationIds.has(res.id)) return;
+    const rooms = roomsByCategory.get(String(res.category_id)) ?? [];
+    for (const room of rooms) {
+      if (reservationsByRoom[room.id]) continue;
+      assignReservationToRoom(reservationsByRoom, room.id, res, dateStr);
+      assignedReservationIds.add(res.id);
+      return;
+    }
+  };
+
+  for (const res of reservations) {
+    if (reservationCoversOperationalNight(res, dateStr)) tryAssign(res);
+  }
+  for (const res of reservations) {
+    if (normalizeReservationDay(res.checkin_date)?.getTime() === normalizeReservationDay(dateStr)?.getTime()) {
+      tryAssign(res);
+    }
+  }
+}
+
 export const useOccupancyMap = (selectedDate?: Date) => {
   const { selectedEstablishment } = useEstablishment();
   // Normalizar a data para o início do dia para evitar problemas de timezone
@@ -137,6 +245,7 @@ export const useOccupancyMap = (selectedDate?: Date) => {
 
   const { data: rooms, isLoading } = useQuery({
     queryKey: ["occupancy_map_rooms", selectedEstablishment?.id, dateStr],
+    enabled: !!selectedEstablishment?.id,
     refetchInterval: 30_000, // Atualização a cada 30s (check-in, check-out, limpeza, etc.)
     queryFn: async () => {
       const establishmentId = selectedEstablishment?.id;
@@ -203,8 +312,7 @@ export const useOccupancyMap = (selectedDate?: Date) => {
       // OU reservas futuras (checkin >= dateStr) para mostrar status "reserved"
       // IMPORTANTE: Fazer duas queries separadas e combinar para garantir que todas sejam encontradas
       
-      // Query base operacional: reservas no dia (checkin_date <= dateStr AND checkout_date >= dateStr)
-      // Inclui noshow para classificar e liberar quarto; checkedout para fluxo checkout → limpeza → check-in
+      // Query base operacional: [checkin, checkout) — check-out exclusivo (igual mapa de reservas)
       let activeReservationsQuery = supabase
         .from("reservations")
         .select(`
@@ -215,7 +323,7 @@ export const useOccupancyMap = (selectedDate?: Date) => {
           room_categories (*)
         `)
         .lte("checkin_date", dateStr)
-        .gte("checkout_date", dateStr)
+        .gt("checkout_date", dateStr)
         .in("status", ["pending", "unpaid", "confirmed", "checkedin", "checkedout", "blocked", "preregistration", "noshow"])
         .neq("status", "cancelled");
       
@@ -393,49 +501,11 @@ export const useOccupancyMap = (selectedDate?: Date) => {
       // Se uma reserva não tem room_id mas está na data selecionada, ela ainda pode ser relevante
       const reservationsByRoom: Record<string, any> = {};
       reservations?.forEach((reservation) => {
-        // Ignorar reservas canceladas
-        if (reservation.status !== "cancelled") {
-          // Se a reserva tem room_id, mapear diretamente
-          if (reservation.room_id) {
-            // Se já existe uma reserva para este quarto, priorizar a que está mais ativa
-            // (checkedin > confirmed > pending)
-            const existing = reservationsByRoom[reservation.room_id];
-            if (!existing) {
-              reservationsByRoom[reservation.room_id] = reservation;
-            } else {
-              // Priorizar reservas com status mais ativo
-              const statusPriority: Record<string, number> = {
-                checkedin: 3,
-                confirmed: 2,
-                pending: 1,
-                preregistration: 1,
-                blocked: 0,
-              };
-              const currentPriority = statusPriority[reservation.status] || 0;
-              const existingPriority = statusPriority[existing.status] || 0;
-              
-              // Se a nova reserva tem prioridade maior, substituir
-              if (currentPriority > existingPriority) {
-                reservationsByRoom[reservation.room_id] = reservation;
-              }
-              // Se tem mesma prioridade, verificar qual está mais próxima da data selecionada
-              else if (currentPriority === existingPriority) {
-                const currentCheckin = parseISO(reservation.checkin_date);
-                const existingCheckin = parseISO(existing.checkin_date);
-                const selectedDateObj = parseISO(dateStr);
-                
-                // Priorizar a que está mais próxima da data selecionada
-                const currentDiff = Math.abs(differenceInDays(currentCheckin, selectedDateObj));
-                const existingDiff = Math.abs(differenceInDays(existingCheckin, selectedDateObj));
-                
-                if (currentDiff < existingDiff) {
-          reservationsByRoom[reservation.room_id] = reservation;
-                }
-              }
-            }
-          }
+        if (reservation.status !== "cancelled" && reservation.room_id) {
+          assignReservationToRoom(reservationsByRoom, String(reservation.room_id), reservation, dateStr);
         }
       });
+      assignUnassignedReservationsToRooms(roomsData, reservations ?? [], reservationsByRoom, dateStr);
 
       // Mapear check-outs na data selecionada por quarto (quem está saindo hoje)
       // Incluir TODAS as reservas com checkout_date = hoje, não só checkedin/checkedout,
@@ -573,10 +643,12 @@ export const useOccupancyMap = (selectedDate?: Date) => {
               reservationData = null;
             }
             // Reserva está ativa se: período cobre a data e não é checkedout/cancelled
-            else if (checkinDate <= selectedDateObj && 
-                checkoutDate >= selectedDateObj && 
+            else if (
+                checkinDate.getTime() <= selectedDateObj.getTime() &&
+                checkoutDate.getTime() > selectedDateObj.getTime() &&
                 reservation.status !== "checkedout" &&
-                reservation.status !== "cancelled") {
+                reservation.status !== "cancelled"
+            ) {
               hasActiveReservation = true;
               reservationData = reservation;
             }
@@ -647,10 +719,12 @@ export const useOccupancyMap = (selectedDate?: Date) => {
               const checkinDateObj = parseISO(reservationData.checkin_date);
               checkinDateObj.setHours(0, 0, 0, 0);
               
-              if (isToday(checkinDateObj)) {
+              if (checkinDateObj.getTime() === selectedDateObj.getTime() && isToday(selectedDateObj)) {
                 const checkinTime = new Date();
                 checkinTime.setHours(checkinHour, checkinMinute, 0, 0);
                 status = now >= checkinTime ? "occupied" : "reserved";
+              } else if (checkinDateObj.getTime() === selectedDateObj.getTime()) {
+                status = "reserved";
               } else if (checkinDateObj < selectedDateObj) {
                 status = "occupied";
               } else {
