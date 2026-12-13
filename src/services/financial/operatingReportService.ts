@@ -43,6 +43,13 @@ import {
   resolvePaymentProcessingFee,
   stripeBalanceFeeToCurrency,
 } from "@/lib/financial/stripeSalesBillingFees";
+import {
+  buildInstallmentSalesDisplay,
+  computeDirectCounterReceiptDates,
+  formatReceiptDatesLabel,
+  pickPrimaryExpectedReceiptDate,
+  type PaymentReceiptRow,
+} from "@/lib/financial/paymentReceiptForecast";
 import { PARKING_FEE_KIND } from "@/lib/parkingFeeConfig";
 import {
   parseHotelOtaFinancialSettings,
@@ -218,7 +225,7 @@ async function loadReservationsOverlapping(
 }
 
 const PAYMENT_SELECT =
-  "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, carrier_id, notes, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee), payment_carriers(code, description)";
+  "id, reservation_id, amount, payment_date, establishment_id, payment_method, installments, payment_type_id, carrier_id, notes, payment_types(card_fee, installments_2_6_fee, installments_7_12_fee, payment_days, show_installment_schedule_in_sales, payment_method), payment_carriers(code, description)";
 
 async function loadStripeFeeMaps(reservationIds: string[]) {
   const feeByIntent = new Map<string, number>();
@@ -444,12 +451,42 @@ async function loadPaymentsAndRefunds(
     }
   }
 
+  const paymentsByReservation = new Map<string, PaymentReceiptRow[]>();
+  for (const p of payments) {
+    const rid = String(p.reservation_id || "");
+    if (!rid) continue;
+    const list = paymentsByReservation.get(rid) || [];
+    list.push(p as PaymentReceiptRow);
+    paymentsByReservation.set(rid, list);
+  }
+
+  const directReceiptLabelByReservation = new Map<string, string>();
+  const directReceiptPrimaryByReservation = new Map<string, string>();
+  const installmentDisplayByReservation = new Map<
+    string,
+    ReturnType<typeof buildInstallmentSalesDisplay>
+  >();
+
+  for (const [rid, list] of paymentsByReservation) {
+    const receiptDates = computeDirectCounterReceiptDates(list);
+    if (receiptDates.length) {
+      directReceiptLabelByReservation.set(rid, formatReceiptDatesLabel(receiptDates));
+      const primary = pickPrimaryExpectedReceiptDate(receiptDates);
+      if (primary) directReceiptPrimaryByReservation.set(rid, primary);
+    }
+    const installmentDisplay = buildInstallmentSalesDisplay(list);
+    if (installmentDisplay) installmentDisplayByReservation.set(rid, installmentDisplay);
+  }
+
   return {
     netByReservation,
     carrierFeesByReservation,
     firstPaymentByReservation,
     carrierLabelByReservation,
     stripePaymentNetByReservation,
+    directReceiptLabelByReservation,
+    directReceiptPrimaryByReservation,
+    installmentDisplayByReservation,
     extraReservationIds: [...new Set(extraReservationIds)],
   };
 }
@@ -515,6 +552,9 @@ async function normalizeReservations(
     firstPaymentByReservation,
     carrierLabelByReservation,
     stripePaymentNetByReservation,
+    directReceiptLabelByReservation,
+    directReceiptPrimaryByReservation,
+    installmentDisplayByReservation,
     extraReservationIds,
   } = await loadPaymentsAndRefunds(
     ids,
@@ -591,13 +631,23 @@ async function normalizeReservations(
     const partner = resolveReservationOtaPartner(otaSource, otaChannelName, r.channel);
     const baseCommission = matchChannelCommission(r, otaByReservation, channels || []);
     const channelCommissionPct = resolveOtaCommissionPct(partner, estSettings, baseCommission);
-    const expectedReceiptDate = computeOtaExpectedReceiptDate({
+    const otaExpectedReceiptDate = computeOtaExpectedReceiptDate({
       partner,
       createdAtDate: toDateOnly(r.created_at),
       checkinDate: toDateOnly(r.checkin_date),
       checkoutDate: toDateOnly(r.checkout_date),
       settings: estSettings,
     });
+    const isCounterSale = !partner || partner === "Direct";
+    const directReceiptLabel = directReceiptLabelByReservation.get(r.id) || "";
+    const directReceiptPrimary = directReceiptPrimaryByReservation.get(r.id) || null;
+    const expectedReceiptDate =
+      otaExpectedReceiptDate || (isCounterSale ? directReceiptPrimary : null);
+    const expectedReceiptDatesLabel =
+      !otaExpectedReceiptDate && isCounterSale && directReceiptLabel && directReceiptLabel !== "—"
+        ? directReceiptLabel
+        : null;
+    const installmentInfo = installmentDisplayByReservation.get(r.id);
     const actualReceiptDate = firstPaymentByReservation.get(r.id) || null;
     let paymentCarrierLabel = carrierLabelByReservation.get(r.id) || "";
     if (!paymentCarrierLabel && estSettings.autoPaymentOta && partner && partner !== "Direct") {
@@ -629,6 +679,9 @@ async function normalizeReservations(
     otaPartnerKey: partner || "",
     otaSourceChannelName: otaSource,
     expectedReceiptDate,
+    expectedReceiptDatesLabel,
+    installmentsLabel: installmentInfo?.installmentsLabel || "",
+    upcomingInstallmentsLabel: installmentInfo?.upcomingInstallmentsLabel || "",
     actualReceiptDate,
     paymentCarrierLabel,
     };

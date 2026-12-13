@@ -52,10 +52,12 @@ export const PaymentTypeDialog = ({
     installments_2_6_fee: "0",
     installments_7_12_fee: "0",
     payment_days: "0",
+    show_installment_schedule_in_sales: false,
     is_active: true,
   });
 
   const isCardPayment = formData.payment_method === "credit_card" || formData.payment_method === "debit_card";
+  const isCreditCard = formData.payment_method === "credit_card";
 
   useEffect(() => {
     if (paymentTypeId && open) {
@@ -70,6 +72,9 @@ export const PaymentTypeDialog = ({
           installments_2_6_fee: String(paymentType.installments_2_6_fee || 0),
           installments_7_12_fee: String(paymentType.installments_7_12_fee || 0),
           payment_days: String(paymentType.payment_days || 0),
+          show_installment_schedule_in_sales: Boolean(
+            (paymentType as { show_installment_schedule_in_sales?: boolean }).show_installment_schedule_in_sales,
+          ),
           is_active: paymentType.is_active ?? true,
         });
       }
@@ -83,6 +88,7 @@ export const PaymentTypeDialog = ({
         installments_2_6_fee: "0",
         installments_7_12_fee: "0",
         payment_days: "0",
+        show_installment_schedule_in_sales: false,
         is_active: true,
       });
     }
@@ -111,6 +117,8 @@ export const PaymentTypeDialog = ({
         installments_2_6_fee: parseFloat(formData.installments_2_6_fee) || 0,
         installments_7_12_fee: parseFloat(formData.installments_7_12_fee) || 0,
         payment_days: parseInt(formData.payment_days) || 0,
+        show_installment_schedule_in_sales:
+          formData.payment_method === "credit_card" ? formData.show_installment_schedule_in_sales : false,
         is_active: formData.is_active,
       };
 
@@ -220,6 +228,28 @@ export const PaymentTypeDialog = ({
             </div>
           )}
 
+          {isCreditCard && (
+            <div className="rounded-lg border p-3 space-y-2">
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <Label htmlFor="show_installment_schedule_in_sales">
+                    Exibir parcelamento no Faturamento de vendas
+                  </Label>
+                  <p className="text-xs text-muted-foreground">
+                    Mostra quantidade de parcelas e datas das próximas parcelas no analítico de vendas.
+                  </p>
+                </div>
+                <Switch
+                  id="show_installment_schedule_in_sales"
+                  checked={formData.show_installment_schedule_in_sales}
+                  onCheckedChange={(checked) =>
+                    setFormData({ ...formData, show_installment_schedule_in_sales: checked })
+                  }
+                />
+              </div>
+            </div>
+          )}
+
           {isCardPayment && (
             <>
               <div>
@@ -282,7 +312,8 @@ export const PaymentTypeDialog = ({
               placeholder="Ex: 0 (à vista), 30 (30 dias)"
             />
             <p className="text-xs text-muted-foreground mt-1">
-              0 = à vista, 30 = 30 dias, etc.
+              Usado na previsão de recebimento (balcão PIX/cartão): dias após a venda ou após cada parcela.
+              0 = no mesmo dia da transação.
             </p>
           </div>
 

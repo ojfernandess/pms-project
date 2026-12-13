@@ -43,6 +43,7 @@ export class SchemaReadinessService implements OnModuleInit {
       await this.applyRoomCategoryPublicPricingPlanColumns();
       await this.applyPaymentsIsRefundColumn();
       await this.applyStripeBalanceTransactionsTable();
+      await this.applyPaymentTypesInstallmentSalesFlag();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Validacao de schema falhou: ${message}`);
@@ -179,6 +180,19 @@ export class SchemaReadinessService implements OnModuleInit {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Não foi possível garantir payments.is_refund: ${message}`);
+    }
+  }
+
+  private async applyPaymentTypesInstallmentSalesFlag(): Promise<void> {
+    if (!this.schemaReady) return;
+    try {
+      await this.prisma.$executeRawUnsafe(`
+        ALTER TABLE public.payment_types
+        ADD COLUMN IF NOT EXISTS show_installment_schedule_in_sales BOOLEAN NOT NULL DEFAULT false
+      `);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Não foi possível garantir payment_types.show_installment_schedule_in_sales: ${message}`);
     }
   }
 

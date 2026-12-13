@@ -63,6 +63,10 @@ export type NormalizedReservation = {
   otaPartnerKey: string;
   otaSourceChannelName: string;
   expectedReceiptDate: string | null;
+  /** Várias datas (balcão PIX/cartão com dias do portador). */
+  expectedReceiptDatesLabel?: string | null;
+  installmentsLabel?: string;
+  upcomingInstallmentsLabel?: string;
   actualReceiptDate: string | null;
   paymentCarrierLabel: string;
 };
@@ -1017,6 +1021,8 @@ export type SalesAnalyticRow = {
   reservationDateLabel: string;
   expectedReceiptLabel: string;
   actualReceiptLabel: string;
+  installmentsLabel: string;
+  upcomingInstallmentsLabel: string;
   paymentCarrierLabel: string;
 };
 
@@ -1115,8 +1121,14 @@ export function computeSalesAnalyticRows(
       stripePaymentNet: Number(r.stripePaymentNet) || 0,
       saleDateLabel: formatAnalyticDateOnly(r.createdAtDate),
       reservationDateLabel: formatAnalyticDateOnly(r.createdAtDate),
-      expectedReceiptLabel: formatAnalyticDateOnly(r.expectedReceiptDate),
+      expectedReceiptLabel:
+        r.expectedReceiptDatesLabel?.trim() ||
+        formatAnalyticDateOnly(r.expectedReceiptDate),
       actualReceiptLabel: formatAnalyticDateOnly(r.actualReceiptDate ?? r.firstPaymentDate),
+      installmentsLabel: r.installmentsLabel?.trim() ? r.installmentsLabel : "—",
+      upcomingInstallmentsLabel: r.upcomingInstallmentsLabel?.trim()
+        ? r.upcomingInstallmentsLabel
+        : "—",
       paymentCarrierLabel: r.paymentCarrierLabel || "—",
     });
   }
@@ -1174,7 +1186,9 @@ export function computeBillingAnalyticRows(
         nightAttributedAmount: periodAmount,
         periodAmount,
         paymentCarrierLabel: r.paymentCarrierLabel || "—",
-        expectedReceiptLabel: formatAnalyticDateOnly(r.expectedReceiptDate),
+        expectedReceiptLabel:
+          r.expectedReceiptDatesLabel?.trim() ||
+          formatAnalyticDateOnly(r.expectedReceiptDate),
         actualReceiptLabel: formatAnalyticDateOnly(r.actualReceiptDate ?? r.firstPaymentDate),
       });
     }

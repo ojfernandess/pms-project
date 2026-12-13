@@ -52,6 +52,11 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
     [salesRows],
   );
 
+  const showInstallmentColumns = useMemo(
+    () => salesRows.some((r) => r.installmentsLabel !== "—" && r.installmentsLabel !== ""),
+    [salesRows],
+  );
+
   const showStripeNetColumn = useMemo(
     () =>
       salesRows.some(
@@ -92,6 +97,8 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
         Data_venda: r.saleDateLabel,
         Data_reserva: r.reservationDateLabel,
         Previsao_recebimento: r.expectedReceiptLabel,
+        Parcelas: r.installmentsLabel !== "—" ? r.installmentsLabel : "",
+        Proximas_parcelas: r.upcomingInstallmentsLabel !== "—" ? r.upcomingInstallmentsLabel : "",
         Recebimento_efetivo: r.actualReceiptLabel,
         Portador: r.paymentCarrierLabel,
         Valor_diarias: r.lodgingGross,
@@ -192,6 +199,12 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                   <TableHead>Status</TableHead>
                   <TableHead>Previsão receb.</TableHead>
                   <TableHead>Receb. efetivo</TableHead>
+                  {showInstallmentColumns ? (
+                    <>
+                      <TableHead className="text-right">Parcelas</TableHead>
+                      <TableHead>Próx. parcelas</TableHead>
+                    </>
+                  ) : null}
                   <TableHead>Portador</TableHead>
                   <TableHead className="text-right">Diárias</TableHead>
                   <TableHead className="text-right">Valor diárias</TableHead>
@@ -218,6 +231,16 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                     <TableCell className="text-xs">{r.statusLabel}</TableCell>
                     <TableCell className="whitespace-nowrap text-xs">{r.expectedReceiptLabel}</TableCell>
                     <TableCell className="whitespace-nowrap text-xs">{r.actualReceiptLabel}</TableCell>
+                    {showInstallmentColumns ? (
+                      <>
+                        <TableCell className="text-right tabular-nums text-xs">
+                          {r.installmentsLabel}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-xs max-w-[140px] truncate">
+                          {r.upcomingInstallmentsLabel}
+                        </TableCell>
+                      </>
+                    ) : null}
                     <TableCell className="max-w-[140px] truncate text-xs">{r.paymentCarrierLabel}</TableCell>
                     <TableCell className="text-right">{r.nights}</TableCell>
                     <TableCell className="text-right">{formatCurrency(r.lodgingGross)}</TableCell>
@@ -240,7 +263,11 @@ export function SalesBillingAnalytic({ salesRows, billingRows, salesTotal, billi
                   </TableRow>
                 ))}
                 <TableRow className="bg-muted/50 font-semibold">
-                  <TableCell colSpan={showStripeNetColumn ? 12 : 11}>
+                  <TableCell
+                    colSpan={
+                      11 + (showInstallmentColumns ? 2 : 0) + (showStripeNetColumn ? 1 : 0)
+                    }
+                  >
                     Total conferido ({salesRows.length} reserva(s))
                   </TableCell>
                   <TableCell />
