@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { InjectQueue } from "@nestjs/bullmq";
-import { Queue } from "bullmq";
+import { Job, Queue } from "bullmq";
 import { randomBytes, randomUUID } from "crypto";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -21,6 +21,7 @@ import {
 } from "./establishment-bootstrap";
 import type {
   BootstrapAutoCreateSelection,
+  ReservationImportDuplicateStrategy,
   ReservationImportError,
   ReservationImportItem,
   ReservationImportPayload,
@@ -29,6 +30,8 @@ import type {
 
 const DEFAULT_BATCH = 25;
 const MAX_BATCH = 100;
+const MAX_STORED_ERRORS = 250;
+const BULL_LOCK_EXTEND_MS = 2 * 60 * 1000;
 
 type StatusMap = "pending" | "confirmed" | "checked_in" | "checked_out" | "cancelled";
 type PayStatusMap = "pending" | "partial" | "paid" | "refunded";
@@ -106,6 +109,7 @@ export class ReservationImportService {
     batchSize?: number;
     payload: ReservationImportPayload;
     autoCreate?: BootstrapAutoCreateSelection | null;
+    duplicateStrategy?: ReservationImportDuplicateStrategy;
   }) {
     await this.assertBootstrapFeature(params.companyId);
     await this.assertEstablishmentBelongsToCompany(params.establishmentId, params.companyId);
@@ -121,6 +125,7 @@ export class ReservationImportService {
           userId: params.userId || null,
           batchSize: params.batchSize,
           payload: params.payload,
+          duplicateStrategy: params.duplicateStrategy,
         },
         { bypassFeatureCheck: true },
       );
@@ -264,6 +269,7 @@ export class ReservationImportService {
       userId?: string | null;
       batchSize?: number;
       payload: ReservationImportPayload;
+      duplicateStrategy?: ReservationImportDuplicateStrategy;
     },
     options?: { bypassFeatureCheck?: boolean },
   ) {
@@ -277,6 +283,7 @@ export class ReservationImportService {
     }
 
     const batchSize = clampBatch(params.batchSize);
+    const payload = mergeImportOptionsIntoPayload(params.payload, params.duplicateStrategy);
     const job = await this.prisma.reservation_import_jobs.create({
       data: {
         establishment_id: params.establishmentId,
@@ -287,9 +294,10 @@ export class ReservationImportService {
         processed: 0,
         created_count: 0,
         updated_count: 0,
+        skipped_count: 0,
         error_count: 0,
         errors: [],
-        payload: params.payload as any,
+        payload: payload as any,
       },
     });
 
@@ -308,17 +316,32 @@ export class ReservationImportService {
     if (establishmentId && job.establishment_id !== establishmentId) {
       throw new ForbiddenException("Job não pertence a este estabelecimento");
     }
-    await this.assertFeatureEnabled(job.establishment_id);
     return this.serializeJob(job);
   }
 
-  async processJob(jobId: string) {
+  async getActiveJob(establishmentId: string) {
+    const job = await this.prisma.reservation_import_jobs.findFirst({
+      where: {
+        establishment_id: establishmentId,
+        status: { in: ["pending", "running"] },
+      },
+      orderBy: { created_at: "desc" },
+    });
+    return job ? this.serializeJob(job) : null;
+  }
+
+  async processJob(jobId: string, bullJob?: Job) {
     const job = await this.prisma.reservation_import_jobs.findUnique({ where: { id: jobId } });
     if (!job) {
       this.logger.warn(`Job ${jobId} não encontrado`);
       return;
     }
-    if (job.status === "completed" || job.status === "running") {
+    const payload = (job.payload || {}) as ReservationImportPayload;
+    const items = Array.isArray(payload.reservations) ? payload.reservations : [];
+    if (job.status === "completed") {
+      return;
+    }
+    if (job.status === "running" && (job.processed || 0) >= items.length) {
       return;
     }
 
@@ -327,8 +350,7 @@ export class ReservationImportService {
       data: { status: "running", updated_at: new Date() },
     });
 
-    const payload = (job.payload || {}) as ReservationImportPayload;
-    const items = Array.isArray(payload.reservations) ? payload.reservations : [];
+    const duplicateStrategy = resolveDuplicateStrategy(payload);
     const batchSize = clampBatch(job.batch_size);
     const errors: ReservationImportError[] = Array.isArray(job.errors)
       ? ([...(job.errors as any[])] as ReservationImportError[])
@@ -337,30 +359,36 @@ export class ReservationImportService {
     let processed = job.processed || 0;
     let createdCount = job.created_count || 0;
     let updatedCount = job.updated_count || 0;
+    let skippedCount = job.skipped_count || 0;
     let errorCount = job.error_count || 0;
 
     try {
       while (processed < items.length) {
+        await this.extendBullLock(bullJob);
         const slice = items.slice(processed, processed + batchSize);
         for (let i = 0; i < slice.length; i++) {
           const index = processed + i;
           const item = slice[i];
           try {
-            const result = await this.upsertReservation(job.establishment_id, item, index);
+            const result = await this.upsertReservation(
+              job.establishment_id,
+              item,
+              index,
+              duplicateStrategy,
+            );
             if (result === "created") createdCount += 1;
+            else if (result === "skipped") skippedCount += 1;
             else updatedCount += 1;
           } catch (err: any) {
             errorCount += 1;
             const mapped = err?.importError as ReservationImportError | undefined;
-            errors.push(
-              mapped || {
-                code: "IMPORT_ERROR",
-                reservation_code: item?.reservation_code || null,
-                guest_name: item?.guest?.full_name || item?.financial_responsible?.full_name || null,
-                message: err?.message || "Erro ao importar reserva",
-                index,
-              },
-            );
+            pushImportError(errors, mapped || {
+              code: "IMPORT_ERROR",
+              reservation_code: item?.reservation_code || null,
+              guest_name: item?.guest?.full_name || item?.financial_responsible?.full_name || null,
+              message: err?.message || "Erro ao importar reserva",
+              index,
+            });
           }
         }
         processed += slice.length;
@@ -370,6 +398,7 @@ export class ReservationImportService {
             processed,
             created_count: createdCount,
             updated_count: updatedCount,
+            skipped_count: skippedCount,
             error_count: errorCount,
             errors: errors as any,
             updated_at: new Date(),
@@ -384,6 +413,7 @@ export class ReservationImportService {
           processed,
           created_count: createdCount,
           updated_count: updatedCount,
+          skipped_count: skippedCount,
           error_count: errorCount,
           errors: errors as any,
           updated_at: new Date(),
@@ -410,7 +440,8 @@ export class ReservationImportService {
     establishmentId: string,
     item: ReservationImportItem,
     index: number,
-  ): Promise<"created" | "updated"> {
+    duplicateStrategy: ReservationImportDuplicateStrategy = "upsert",
+  ): Promise<"created" | "updated" | "skipped"> {
     if (!item?.checkin_date || !item?.checkout_date) {
       throwImportError({
         code: "MISSING_DATES",
@@ -475,7 +506,24 @@ export class ReservationImportService {
       // allow but prefer mapped room category if category omitted would have failed already
     }
 
-    const existing = await this.findExistingReservation(establishmentId, item);
+    let existing = await this.findExistingReservation(establishmentId, item);
+    if (existing && duplicateStrategy === "reject") {
+      throwImportError({
+        code: "DUPLICATE_RESERVATION",
+        reservation_code: item.reservation_code,
+        guest_name: item.guest?.full_name || item.financial_responsible?.full_name,
+        message: "Reserva duplicada (já existe no estabelecimento)",
+        index,
+      });
+    }
+    if (existing && duplicateStrategy === "skip") {
+      return "skipped";
+    }
+    if (existing && duplicateStrategy === "replace") {
+      const removed = await this.deleteReservationForImportReplace(establishmentId, existing.id);
+      if (removed) existing = null;
+    }
+
     const financialId = await this.upsertClient(establishmentId, item.financial_responsible);
     const guestId = await this.upsertClient(establishmentId, item.guest);
     const guestName =
@@ -556,6 +604,44 @@ export class ReservationImportService {
     }
 
     return result;
+  }
+
+  private async deleteReservationForImportReplace(
+    establishmentId: string,
+    reservationId: string,
+  ): Promise<boolean> {
+    const reservation = await this.prisma.reservations.findFirst({
+      where: { id: reservationId, establishment_id: establishmentId },
+      select: { id: true },
+    });
+    if (!reservation) return false;
+    const wc = await this.prisma.web_checkin.findFirst({
+      where: { reservation_id: reservationId },
+      select: { id: true },
+    });
+    if (wc?.id) {
+      await this.prisma.web_checkin_guests.deleteMany({ where: { web_checkin_id: wc.id } });
+      await this.prisma.web_checkin.delete({ where: { id: wc.id } });
+    }
+    await this.prisma.payments.deleteMany({ where: { reservation_id: reservationId } });
+    try {
+      await this.prisma.reservations.delete({ where: { id: reservationId } });
+      return true;
+    } catch (err: any) {
+      this.logger.warn(
+        `Não foi possível excluir reserva ${reservationId} para substituição (${err?.message}); atualizando in-place`,
+      );
+      return false;
+    }
+  }
+
+  private async extendBullLock(bullJob?: Job) {
+    if (!bullJob?.token) return;
+    try {
+      await bullJob.extendLock(bullJob.token, BULL_LOCK_EXTEND_MS);
+    } catch {
+      // lock renewal best-effort
+    }
   }
 
   private async findExistingReservation(establishmentId: string, item: ReservationImportItem) {
@@ -1055,6 +1141,7 @@ export class ReservationImportService {
       processed,
       created_count: job.created_count,
       updated_count: job.updated_count,
+      skipped_count: job.skipped_count ?? 0,
       error_count: job.error_count,
       errors: job.errors || [],
       progress_pct: total > 0 ? Math.round((processed / total) * 100) : 0,
@@ -1068,6 +1155,36 @@ function clampBatch(value?: number | null) {
   const n = Number(value);
   if (!Number.isFinite(n) || n <= 0) return DEFAULT_BATCH;
   return Math.min(MAX_BATCH, Math.max(1, Math.floor(n)));
+}
+
+function mergeImportOptionsIntoPayload(
+  payload: ReservationImportPayload,
+  duplicateStrategy?: ReservationImportDuplicateStrategy,
+): ReservationImportPayload {
+  const strategy =
+    duplicateStrategy ||
+    payload.import_options?.duplicate_strategy ||
+    "upsert";
+  return {
+    ...payload,
+    import_options: {
+      ...(payload.import_options || {}),
+      duplicate_strategy: strategy,
+    },
+  };
+}
+
+function resolveDuplicateStrategy(payload: ReservationImportPayload): ReservationImportDuplicateStrategy {
+  const raw = payload.import_options?.duplicate_strategy;
+  if (raw === "replace" || raw === "skip" || raw === "reject" || raw === "upsert") return raw;
+  return "upsert";
+}
+
+function pushImportError(errors: ReservationImportError[], entry: ReservationImportError) {
+  errors.push(entry);
+  if (errors.length > MAX_STORED_ERRORS) {
+    errors.splice(0, errors.length - MAX_STORED_ERRORS);
+  }
 }
 
 function isFeatureEnabled(config: unknown, establishmentId: string): boolean {

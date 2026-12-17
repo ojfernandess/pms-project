@@ -94,6 +94,11 @@ const Settings = () => {
     if (["schedule", "horario", "horarios", "pagamento", "payment"].includes(normalized)) {
       return "schedule";
     }
+    if (
+      ["reservation-import", "import-export", "importar", "import", "reservas-import"].includes(normalized)
+    ) {
+      return "reservation-import";
+    }
     return tab;
   };
 

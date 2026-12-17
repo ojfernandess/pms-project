@@ -28,6 +28,7 @@ import {
 } from "@/components/establishments/EstablishmentBootstrapImportSection";
 import { useEstablishmentBootstrapImportFeature } from "@/hooks/useEstablishmentBootstrapImportFeature";
 import { applyEstablishmentBootstrap } from "@/lib/reservationImportApi";
+import { setPendingReservationImportJob } from "@/lib/reservationImportPendingJob";
 
 const UserDashboard = () => {
   const navigate = useNavigate();
@@ -359,13 +360,18 @@ const UserDashboard = () => {
 
       if (bootstrapImport && selectedCompanyId) {
         try {
-          await applyEstablishmentBootstrap({
+          const importJob = await applyEstablishmentBootstrap({
             companyId: selectedCompanyId,
             establishmentId: establishment.id,
             payload: bootstrapImport.payload,
             autoCreate: bootstrapImport.autoCreate,
           });
-          toast.success("Configuração e reservas importadas com sucesso");
+          if (importJob && typeof importJob === "object" && "id" in importJob && importJob.id) {
+            setPendingReservationImportJob(establishment.id, importJob.id);
+            toast.success("Estabelecimento criado — importação de reservas em andamento");
+          } else {
+            toast.success("Configuração importada com sucesso");
+          }
         } catch (importErr: unknown) {
           const msg = importErr instanceof Error ? importErr.message : String(importErr);
           toast.error(`Estabelecimento criado, mas a importação falhou: ${msg}`);
@@ -376,7 +382,11 @@ const UserDashboard = () => {
       // Selecionar o estabelecimento criado e navegar para o PMS
       setSelectedEstablishment(establishment);
       if (userId) await recordAccess({ establishmentId: establishment.id });
-      navigate(`/${establishment.numeric_id}/reservas`);
+      if (bootstrapImport) {
+        navigate(`/${establishment.numeric_id}/configuracoes?tab=reservation-import`);
+      } else {
+        navigate(`/${establishment.numeric_id}/reservas`);
+      }
       toast.success("Estabelecimento criado com sucesso!");
     } catch (error) {
       console.error(error);

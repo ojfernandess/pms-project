@@ -25,6 +25,8 @@ async function importFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+export type ReservationImportDuplicateStrategy = "upsert" | "replace" | "skip" | "reject";
+
 export type ReservationImportJob = {
   id: string;
   establishment_id: string;
@@ -34,6 +36,7 @@ export type ReservationImportJob = {
   processed: number;
   created_count: number;
   updated_count: number;
+  skipped_count?: number;
   error_count: number;
   progress_pct: number;
   errors: Array<{
@@ -70,12 +73,18 @@ export async function exportReservationsJson(params: {
 export async function createReservationImportJob(params: {
   establishmentId: string;
   batchSize?: number;
+  duplicateStrategy?: ReservationImportDuplicateStrategy;
   payload: Record<string, unknown>;
 }) {
   return importFetch<ReservationImportJob>("/jobs", {
     method: "POST",
     body: JSON.stringify(params),
   });
+}
+
+export async function getActiveReservationImportJob(establishmentId: string) {
+  const qs = new URLSearchParams({ establishmentId });
+  return importFetch<ReservationImportJob | null>(`/jobs/active?${qs.toString()}`);
 }
 
 export async function getReservationImportJob(jobId: string, establishmentId: string) {
@@ -119,6 +128,7 @@ export async function applyEstablishmentBootstrap(params: {
   companyId: string;
   establishmentId: string;
   batchSize?: number;
+  duplicateStrategy?: ReservationImportDuplicateStrategy;
   payload: Record<string, unknown>;
   autoCreate?: BootstrapAutoCreateSelection;
 }) {

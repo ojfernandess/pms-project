@@ -100,12 +100,21 @@ export type EstablishmentBootstrapInventory = {
 /** Documentação opcional no JSON (ignorada na importação). */
 export type ReservationImportFieldHints = Record<string, string>;
 
+/** upsert: atualiza se achar duplicata; replace: exclui e recria; skip: ignora; reject: erro na linha */
+export type ReservationImportDuplicateStrategy = "upsert" | "replace" | "skip" | "reject";
+
+export type ReservationImportOptions = {
+  duplicate_strategy?: ReservationImportDuplicateStrategy;
+};
+
 export type ReservationImportPayload = {
   version?: string;
   exported_at?: string;
   establishment?: { id?: string; external_code?: string };
   /** Guia dos campos do modelo; não altera o processamento da importação. */
   field_hints?: ReservationImportFieldHints;
+  /** Opções de importação (persistidas no job). */
+  import_options?: ReservationImportOptions;
   inventory?: EstablishmentBootstrapInventory;
   reservations?: ReservationImportItem[];
 };

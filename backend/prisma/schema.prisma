@@ -4863,6 +4863,7 @@ model reservation_import_jobs {
   processed        Int            @default(0)
   created_count    Int            @default(0)
   updated_count    Int            @default(0)
+  skipped_count    Int            @default(0)
   error_count      Int            @default(0)
   errors           Json           @default("[]")
   payload          Json           @default("{}")

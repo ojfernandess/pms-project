@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS public.reservation_import_jobs (
   created_count INT NOT NULL DEFAULT 0,
   updated_count INT NOT NULL DEFAULT 0,
   error_count INT NOT NULL DEFAULT 0,
+  skipped_count INT NOT NULL DEFAULT 0,
   errors JSONB NOT NULL DEFAULT '[]'::jsonb,
   payload JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -52,3 +53,6 @@ CREATE INDEX IF NOT EXISTS idx_reservation_import_jobs_status
   ON public.reservation_import_jobs (status);
 
 GRANT SELECT, INSERT, UPDATE ON TABLE public.reservation_import_jobs TO authenticated, service_role;
+
+ALTER TABLE public.reservation_import_jobs
+  ADD COLUMN IF NOT EXISTS skipped_count INT NOT NULL DEFAULT 0;

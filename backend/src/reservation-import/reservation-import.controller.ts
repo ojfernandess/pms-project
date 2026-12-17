@@ -8,6 +8,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import {
+  IsIn,
   IsInt,
   IsObject,
   IsOptional,
@@ -56,6 +57,10 @@ class CreateJobBody {
 
   @IsObject()
   payload!: ReservationImportPayload;
+
+  @IsOptional()
+  @IsIn(["upsert", "replace", "skip", "reject"])
+  duplicateStrategy?: "upsert" | "replace" | "skip" | "reject";
 }
 
 class JobQuery {
@@ -96,6 +101,10 @@ class BootstrapApplyBody {
   @IsOptional()
   @IsObject()
   autoCreate?: BootstrapAutoCreateSelection | null;
+
+  @IsOptional()
+  @IsIn(["upsert", "replace", "skip", "reject"])
+  duplicateStrategy?: "upsert" | "replace" | "skip" | "reject";
 }
 
 @Controller("reservation-import")
@@ -125,7 +134,16 @@ export class ReservationImportController {
       userId: user?.id || null,
       batchSize: body.batchSize,
       payload: body.payload,
+      duplicateStrategy: body.duplicateStrategy,
     });
+  }
+
+  @Get("jobs/active")
+  getActiveJob(@Query() query: JobQuery) {
+    if (!query.establishmentId) {
+      return null;
+    }
+    return this.service.getActiveJob(query.establishmentId);
   }
 
   @Get("jobs/:id")
@@ -151,6 +169,7 @@ export class ReservationImportController {
       batchSize: body.batchSize,
       payload: body.payload,
       autoCreate: body.autoCreate,
+      duplicateStrategy: body.duplicateStrategy,
     });
   }
 }
