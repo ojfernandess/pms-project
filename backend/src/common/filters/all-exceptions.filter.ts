@@ -29,21 +29,30 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (this.corsPolicy) {
       applyCorsHeadersIfAllowed(request, response, this.corsPolicy, this.extraCorsOrigin);
     }
-    const status =
-      exception instanceof HttpException
+    const payloadTooLarge = isPayloadTooLarge(exception);
+    const status = payloadTooLarge
+      ? HttpStatus.PAYLOAD_TOO_LARGE
+      : exception instanceof HttpException
         ? exception.getStatus()
         : HttpStatus.INTERNAL_SERVER_ERROR;
 
     const body = exception instanceof HttpException ? exception.getResponse() : null;
-    const message =
+    let message: string | string[] =
       typeof body === "string"
         ? body
         : body && typeof body === "object" && "message" in body
           ? (body as { message: string | string[] }).message
           : "Internal server error";
 
+    if (payloadTooLarge) {
+      const limit = process.env.PMS_JSON_BODY_LIMIT?.trim() || "50mb";
+      message = `Corpo da requisição excede o limite (${limit}). Reduza o JSON ou aumente PMS_JSON_BODY_LIMIT no backend.`;
+    }
+
     if (status >= 500) {
       this.logger.error(this.describe(exception));
+    } else if (payloadTooLarge) {
+      this.logger.warn(`Payload too large: ${request.method} ${request.path}`);
     }
 
     response.status(status).json({
@@ -56,4 +65,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
   private describe(exception: unknown): string {
     return exception instanceof Error ? (exception.stack ?? exception.message) : String(exception);
   }
+}
+
+function isPayloadTooLarge(exception: unknown): boolean {
+  if (!exception || typeof exception !== "object") return false;
+  const err = exception as { type?: string; status?: number; statusCode?: number; name?: string };
+  if (err.type === "entity.too.large") return true;
+  if (err.status === 413 || err.statusCode === 413) return true;
+  if (err.name === "PayloadTooLargeError") return true;
+  return false;
 }

@@ -11,6 +11,11 @@ import { registerSocketRedisAdapter } from "./realtime/redis-adapter.shutdown";
 import { RedisIoAdapter } from "./realtime/redis-io.adapter";
 import { hydrateStorageEnvFromJson, logStorageEnvBootHint } from "./data/storage-env";
 
+function bodySizeLimit(envKey: string, fallback: string): string {
+  const value = process.env[envKey]?.trim();
+  return value || fallback;
+}
+
 async function bootstrap() {
   hydrateStorageEnvFromJson();
   logStorageEnvBootHint();
@@ -19,6 +24,10 @@ async function bootstrap() {
   const logger = new Logger("Bootstrap");
 
   const http = app.getHttpAdapter().getInstance();
+  const jsonBodyLimit = bodySizeLimit("PMS_JSON_BODY_LIMIT", "50mb");
+  const rawBodyLimit = bodySizeLimit("PMS_RAW_BODY_LIMIT", "50mb");
+  logger.log(`HTTP JSON body limit: ${jsonBodyLimit} (env PMS_JSON_BODY_LIMIT)`);
+
   const webhookRawPaths = new Set([
     "/functions/v1/stripe-webhook",
     "/functions/v1/channex-reservation-webhook",
@@ -31,7 +40,7 @@ async function bootstrap() {
   };
   http.use((req: Request, res: Response, next: NextFunction) => {
     if (needsRawBody(req)) {
-      return raw({ type: () => true, limit: "20mb" })(req, res, (err?: unknown) => {
+      return raw({ type: () => true, limit: rawBodyLimit })(req, res, (err?: unknown) => {
         if (err) return next(err);
         if (Buffer.isBuffer(req.body)) {
           (req as Request & { rawBody?: Buffer }).rawBody = req.body;
@@ -39,7 +48,7 @@ async function bootstrap() {
         next();
       });
     }
-    return json({ limit: "10mb" })(req, res, next);
+    return json({ limit: jsonBodyLimit })(req, res, next);
   });
 
   const bookingCors = app.get(BookingEngineCorsCacheService);
