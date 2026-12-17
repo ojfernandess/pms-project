@@ -13,7 +13,14 @@ import { PrismaService } from "../prisma/prisma.service";
 import { SITE_SETTINGS_ID } from "../edge/robots.service";
 import { RESERVATION_IMPORT_QUEUE } from "../queues/queue.constants";
 import { RESERVATION_IMPORT_EXAMPLE } from "./reservation-import.example";
+import {
+  buildBootstrapCatalog,
+  collectBootstrapInventory,
+  defaultAutoCreateFromCatalog,
+  type BootstrapCatalogItem,
+} from "./establishment-bootstrap";
 import type {
+  BootstrapAutoCreateSelection,
   ReservationImportError,
   ReservationImportItem,
   ReservationImportPayload,
@@ -48,6 +55,86 @@ export class ReservationImportService {
     if (!isFeatureEnabled(features.reservation_import_export, establishmentId)) {
       throw new ForbiddenException("Importação/exportação de reservas não habilitada para este estabelecimento");
     }
+  }
+
+  async assertBootstrapFeature(companyId: string) {
+    const site = await this.prisma.site_settings.findUnique({
+      where: { id: SITE_SETTINGS_ID },
+      select: { features_enabled: true },
+    });
+    const features = (site?.features_enabled as Record<string, unknown> | null) || {};
+    if (!isCompanyFeatureEnabled(features.establishment_bootstrap_import, companyId)) {
+      throw new ForbiddenException(
+        "Importação de configuração ao criar estabelecimento não habilitada para esta empresa",
+      );
+    }
+  }
+
+  analyzeBootstrapPayload(payload: ReservationImportPayload) {
+    const reservations = Array.isArray(payload?.reservations) ? payload.reservations : [];
+    const catalog = buildBootstrapCatalog({ ...payload, reservations });
+    return {
+      reservation_count: reservations.length,
+      catalog,
+      suggested_auto_create: defaultAutoCreateFromCatalog(catalog),
+      inventory: collectBootstrapInventory({ ...payload, reservations }),
+    };
+  }
+
+  async previewBootstrap(params: {
+    companyId: string;
+    establishmentId?: string | null;
+    payload: ReservationImportPayload;
+  }) {
+    await this.assertBootstrapFeature(params.companyId);
+    const base = this.analyzeBootstrapPayload(params.payload);
+    if (!params.establishmentId) {
+      return {
+        ...base,
+        catalog: base.catalog.map((item) => ({ ...item, exists_in_establishment: false })),
+      };
+    }
+
+    const catalog = await this.markCatalogExisting(params.establishmentId, base.catalog);
+    return { ...base, catalog };
+  }
+
+  async applyEstablishmentBootstrap(params: {
+    companyId: string;
+    establishmentId: string;
+    userId?: string | null;
+    batchSize?: number;
+    payload: ReservationImportPayload;
+    autoCreate?: BootstrapAutoCreateSelection | null;
+  }) {
+    await this.assertBootstrapFeature(params.companyId);
+    await this.assertEstablishmentBelongsToCompany(params.establishmentId, params.companyId);
+
+    const reservations = Array.isArray(params.payload?.reservations) ? params.payload.reservations : [];
+    if (reservations.length > 0) {
+      const autoCreate =
+        params.autoCreate ?? defaultAutoCreateFromCatalog(buildBootstrapCatalog(params.payload));
+      await this.materializeBootstrapInventory(params.establishmentId, params.payload, autoCreate);
+      return this.createJob(
+        {
+          establishmentId: params.establishmentId,
+          userId: params.userId || null,
+          batchSize: params.batchSize,
+          payload: params.payload,
+        },
+        { bypassFeatureCheck: true },
+      );
+    }
+
+    const autoCreate =
+      params.autoCreate ?? defaultAutoCreateFromCatalog(buildBootstrapCatalog(params.payload));
+    await this.materializeBootstrapInventory(params.establishmentId, params.payload, autoCreate);
+    return {
+      id: null,
+      establishment_id: params.establishmentId,
+      status: "completed",
+      message: "Inventário criado; nenhuma reserva no JSON.",
+    };
   }
 
   async exportReservations(params: {
@@ -115,6 +202,7 @@ export class ReservationImportService {
           status: exportStatus(String(r.status)),
           payment_status: String(r.payment_status),
           channel: r.channel || "direct",
+          created_at: r.created_at ? r.created_at.toISOString() : null,
           checkin_date: formatDateOnly(r.checkin_date),
           checkout_date: formatDateOnly(r.checkout_date),
           checkin_time: formatTime(r.checkin_time),
@@ -170,13 +258,18 @@ export class ReservationImportService {
     return payload;
   }
 
-  async createJob(params: {
-    establishmentId: string;
-    userId?: string | null;
-    batchSize?: number;
-    payload: ReservationImportPayload;
-  }) {
-    await this.assertFeatureEnabled(params.establishmentId);
+  async createJob(
+    params: {
+      establishmentId: string;
+      userId?: string | null;
+      batchSize?: number;
+      payload: ReservationImportPayload;
+    },
+    options?: { bypassFeatureCheck?: boolean },
+  ) {
+    if (!options?.bypassFeatureCheck) {
+      await this.assertFeatureEnabled(params.establishmentId);
+    }
 
     const reservations = Array.isArray(params.payload?.reservations) ? params.payload.reservations : null;
     if (!reservations || reservations.length === 0) {
@@ -393,6 +486,7 @@ export class ReservationImportService {
       existing?.guest_name ||
       null;
 
+    const createdAt = parseDateTime(item.created_at);
     const data = {
       category_id: category.id,
       room_id: room?.id || null,
@@ -414,6 +508,7 @@ export class ReservationImportService {
       channel: item.channel || "import",
       establishment_id: establishmentId,
       updated_at: new Date(),
+      ...(createdAt ? { created_at: createdAt } : {}),
     };
 
     let reservationId: string;
@@ -505,6 +600,222 @@ export class ReservationImportService {
       if (byId) return byId;
     }
 
+    return null;
+  }
+
+  private async assertEstablishmentBelongsToCompany(establishmentId: string, companyId: string) {
+    const est = await this.prisma.establishments.findUnique({
+      where: { id: establishmentId },
+      select: { company_id: true },
+    });
+    if (!est?.company_id || est.company_id !== companyId) {
+      throw new ForbiddenException("Estabelecimento não pertence à empresa informada");
+    }
+  }
+
+  private async markCatalogExisting(establishmentId: string, catalog: BootstrapCatalogItem[]) {
+    const existing = await this.loadExistingExternalCodes(establishmentId);
+    return catalog.map((item) => ({
+      ...item,
+      exists_in_establishment: existing[item.kind].has(item.external_code),
+    }));
+  }
+
+  private async loadExistingExternalCodes(establishmentId: string) {
+    const [buildings, categories, rooms, plans] = await Promise.all([
+      this.prisma.buildings.findMany({
+        where: { establishment_id: establishmentId },
+        select: { external_pms_code: true },
+      }),
+      this.prisma.room_categories.findMany({
+        where: { establishment_id: establishmentId },
+        select: { external_pms_code: true },
+      }),
+      this.prisma.rooms.findMany({
+        where: { establishment_id: establishmentId },
+        select: { external_pms_code: true },
+      }),
+      this.prisma.pricing_plans.findMany({
+        where: { establishment_id: establishmentId },
+        select: { external_pms_code: true },
+      }),
+    ]);
+    const toSet = (rows: Array<{ external_pms_code: string | null }>) =>
+      new Set(rows.map((r) => (r.external_pms_code ? String(r.external_pms_code).trim() : "")).filter(Boolean));
+    return {
+      building: toSet(buildings),
+      category: toSet(categories),
+      room: toSet(rooms),
+      pricing_plan: toSet(plans),
+    } as Record<BootstrapCatalogItem["kind"], Set<string>>;
+  }
+
+  private async materializeBootstrapInventory(
+    establishmentId: string,
+    payload: ReservationImportPayload,
+    autoCreate: BootstrapAutoCreateSelection,
+  ) {
+    const inventory = collectBootstrapInventory(payload);
+    const should = (list: string[] | undefined, code: string) =>
+      Array.isArray(list) && list.map(String).includes(code);
+
+    const buildingIdByCode = new Map<string, string>();
+
+    for (const def of inventory.buildings ?? []) {
+      const code = String(def.external_code).trim();
+      if (!code || !should(autoCreate.buildings, code)) continue;
+      const row = await this.ensureBuilding(establishmentId, code, def.name || `Prédio ${code}`);
+      buildingIdByCode.set(code, row.id);
+    }
+
+    const categoryIdByCode = new Map<string, string>();
+    for (const def of inventory.categories ?? []) {
+      const code = String(def.external_code).trim();
+      if (!code || !should(autoCreate.categories, code)) continue;
+      const buildingCode = def.building_external_code ? String(def.building_external_code).trim() : "";
+      let buildingId: string | null = buildingCode ? buildingIdByCode.get(buildingCode) ?? null : null;
+      if (buildingCode && !buildingId) {
+        const row = await this.ensureBuilding(establishmentId, buildingCode, `Prédio ${buildingCode}`);
+        buildingId = row.id;
+        buildingIdByCode.set(buildingCode, row.id);
+      }
+      const row = await this.ensureCategory(establishmentId, code, {
+        name: def.name || `Categoria ${code}`,
+        buildingId,
+        basePrice: def.base_price,
+        capacityAdults: def.capacity_adults,
+      });
+      categoryIdByCode.set(code, row.id);
+    }
+
+    const planIdByCode = new Map<string, string>();
+    for (const def of inventory.pricing_plans ?? []) {
+      const code = String(def.external_code).trim();
+      if (!code || !should(autoCreate.pricing_plans, code)) continue;
+      const row = await this.ensurePricingPlan(establishmentId, code, def.name || `Tarifário ${code}`);
+      planIdByCode.set(code, row.id);
+      const catCodes =
+        def.category_external_codes?.map(String) ??
+        (inventory.categories?.map((c) => String(c.external_code)) || []);
+      for (const catCode of catCodes) {
+        const categoryId = categoryIdByCode.get(String(catCode).trim());
+        if (categoryId) {
+          await this.ensurePricingPlanCategory(row.id, categoryId);
+        }
+      }
+    }
+
+    for (const def of inventory.rooms ?? []) {
+      const code = String(def.external_code).trim();
+      if (!code || !should(autoCreate.rooms, code)) continue;
+      const catCode = String(def.category_external_code || "").trim();
+      let categoryId = catCode ? categoryIdByCode.get(catCode) : undefined;
+      if (catCode && !categoryId) {
+        const catRow = await this.ensureCategory(establishmentId, catCode, {
+          name: `Categoria ${catCode}`,
+          buildingId: null,
+        });
+        categoryId = catRow.id;
+        categoryIdByCode.set(catCode, catRow.id);
+      }
+      if (!categoryId) {
+        throw new BadRequestException(
+          `Quarto ${code}: informe category_external_code no inventário ou crie a categoria antes`,
+        );
+      }
+      await this.ensureRoom(establishmentId, code, {
+        categoryId,
+        roomNumber: def.room_number || code,
+        name: def.name || def.room_number || `Quarto ${code}`,
+      });
+    }
+  }
+
+  private async ensureBuilding(establishmentId: string, externalCode: string, name: string) {
+    const existing = await this.prisma.buildings.findFirst({
+      where: { establishment_id: establishmentId, external_pms_code: externalCode },
+    });
+    if (existing) return existing;
+    return this.prisma.buildings.create({
+      data: {
+        establishment_id: establishmentId,
+        name,
+        description: "",
+        external_pms_code: externalCode,
+        is_active: true,
+      },
+    });
+  }
+
+  private async ensureCategory(
+    establishmentId: string,
+    externalCode: string,
+    opts: { name: string; buildingId: string | null; basePrice?: number | string | null; capacityAdults?: number | null },
+  ) {
+    const existing = await this.prisma.room_categories.findFirst({
+      where: { establishment_id: establishmentId, external_pms_code: externalCode },
+    });
+    if (existing) return existing;
+    const base = Number(opts.basePrice);
+    return this.prisma.room_categories.create({
+      data: {
+        establishment_id: establishmentId,
+        name: opts.name,
+        building_id: opts.buildingId,
+        external_pms_code: externalCode,
+        base_price: Number.isFinite(base) ? base : 0,
+        capacity_adults: Number(opts.capacityAdults) > 0 ? Number(opts.capacityAdults) : 2,
+        capacity_children: 0,
+        category_kind: "lodging",
+      },
+    });
+  }
+
+  private async ensureRoom(
+    establishmentId: string,
+    externalCode: string,
+    opts: { categoryId: string; roomNumber: string; name: string },
+  ) {
+    const existing = await this.prisma.rooms.findFirst({
+      where: { establishment_id: establishmentId, external_pms_code: externalCode },
+    });
+    if (existing) return existing;
+    return this.prisma.rooms.create({
+      data: {
+        establishment_id: establishmentId,
+        category_id: opts.categoryId,
+        room_number: opts.roomNumber,
+        name: opts.name,
+        external_pms_code: externalCode,
+        status: "available",
+      },
+    });
+  }
+
+  private async ensurePricingPlan(establishmentId: string, externalCode: string, name: string) {
+    const existing = await this.prisma.pricing_plans.findFirst({
+      where: { establishment_id: establishmentId, external_pms_code: externalCode },
+    });
+    if (existing) return existing;
+    return this.prisma.pricing_plans.create({
+      data: {
+        establishment_id: establishmentId,
+        name,
+        external_pms_code: externalCode,
+        is_active: true,
+        plan_type: "Standard",
+      },
+    });
+  }
+
+  private async ensurePricingPlanCategory(pricingPlanId: string, categoryId: string) {
+    const existing = await this.prisma.pricing_plan_categories.findFirst({
+      where: { pricing_plan_id: pricingPlanId, category_id: categoryId },
+    });
+    if (existing) return existing;
+    await this.prisma.pricing_plan_categories.create({
+      data: { pricing_plan_id: pricingPlanId, category_id: categoryId },
+    });
     return null;
   }
 
@@ -720,6 +1031,16 @@ function isFeatureEnabled(config: unknown, establishmentId: string): boolean {
   return record.establishment_ids.includes(establishmentId);
 }
 
+function isCompanyFeatureEnabled(config: unknown, companyId: string): boolean {
+  if (!companyId) return false;
+  if (typeof config === "boolean") return config;
+  if (typeof config !== "object" || config === null) return false;
+  const record = config as { enabled?: boolean; company_ids?: string[] };
+  if (record.enabled !== true) return false;
+  if (!Array.isArray(record.company_ids)) return true;
+  return record.company_ids.includes(companyId);
+}
+
 function mapStatus(raw: string): StatusMap {
   const s = String(raw || "")
     .trim()
@@ -752,6 +1073,15 @@ function parseDateOnly(value: string): Date {
   const m = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (!m) throw new BadRequestException(`Data inválida: ${value}`);
   return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+}
+
+function parseDateTime(value?: string | null): Date | null {
+  if (!value) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return null;
+  return d;
 }
 
 function parseTime(value?: string | null): Date | null {

@@ -82,3 +82,48 @@ export async function getReservationImportJob(jobId: string, establishmentId: st
   const qs = new URLSearchParams({ establishmentId });
   return importFetch<ReservationImportJob>(`/jobs/${jobId}?${qs.toString()}`);
 }
+
+export type BootstrapCatalogRow = {
+  kind: "building" | "category" | "room" | "pricing_plan";
+  external_code: string;
+  suggested_name: string;
+  category_external_code?: string | null;
+  building_external_code?: string | null;
+  reservation_count: number;
+  exists_in_establishment?: boolean;
+};
+
+export type BootstrapAutoCreateSelection = {
+  buildings?: string[];
+  categories?: string[];
+  rooms?: string[];
+  pricing_plans?: string[];
+};
+
+export async function previewEstablishmentBootstrap(params: {
+  companyId: string;
+  establishmentId?: string;
+  payload: Record<string, unknown>;
+}) {
+  return importFetch<{
+    reservation_count: number;
+    catalog: BootstrapCatalogRow[];
+    suggested_auto_create: BootstrapAutoCreateSelection;
+  }>("/bootstrap/preview", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}
+
+export async function applyEstablishmentBootstrap(params: {
+  companyId: string;
+  establishmentId: string;
+  batchSize?: number;
+  payload: Record<string, unknown>;
+  autoCreate?: BootstrapAutoCreateSelection;
+}) {
+  return importFetch<ReservationImportJob | { status: string; message?: string }>("/bootstrap/apply", {
+    method: "POST",
+    body: JSON.stringify(params),
+  });
+}

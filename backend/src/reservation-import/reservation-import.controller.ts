@@ -21,7 +21,10 @@ import { CurrentUser } from "../auth/current-user.decorator";
 import { SessionUser } from "../auth/auth.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { ReservationImportService } from "./reservation-import.service";
-import type { ReservationImportPayload } from "./reservation-import.types";
+import type {
+  BootstrapAutoCreateSelection,
+  ReservationImportPayload,
+} from "./reservation-import.types";
 
 class ExportQuery {
   @IsUUID()
@@ -61,6 +64,40 @@ class JobQuery {
   establishmentId?: string;
 }
 
+class BootstrapPreviewBody {
+  @IsUUID()
+  companyId!: string;
+
+  @IsOptional()
+  @IsUUID()
+  establishmentId?: string;
+
+  @IsObject()
+  payload!: ReservationImportPayload;
+}
+
+class BootstrapApplyBody {
+  @IsUUID()
+  companyId!: string;
+
+  @IsUUID()
+  establishmentId!: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  batchSize?: number;
+
+  @IsObject()
+  payload!: ReservationImportPayload;
+
+  @IsOptional()
+  @IsObject()
+  autoCreate?: BootstrapAutoCreateSelection | null;
+}
+
 @Controller("reservation-import")
 @UseGuards(JwtAuthGuard)
 export class ReservationImportController {
@@ -94,5 +131,26 @@ export class ReservationImportController {
   @Get("jobs/:id")
   getJob(@Param("id") id: string, @Query() query: JobQuery) {
     return this.service.getJob(id, query.establishmentId);
+  }
+
+  @Post("bootstrap/preview")
+  bootstrapPreview(@Body() body: BootstrapPreviewBody) {
+    return this.service.previewBootstrap({
+      companyId: body.companyId,
+      establishmentId: body.establishmentId,
+      payload: body.payload,
+    });
+  }
+
+  @Post("bootstrap/apply")
+  bootstrapApply(@Body() body: BootstrapApplyBody, @CurrentUser() user: SessionUser) {
+    return this.service.applyEstablishmentBootstrap({
+      companyId: body.companyId,
+      establishmentId: body.establishmentId,
+      userId: user?.id || null,
+      batchSize: body.batchSize,
+      payload: body.payload,
+      autoCreate: body.autoCreate,
+    });
   }
 }

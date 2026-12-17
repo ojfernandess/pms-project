@@ -53,6 +53,7 @@ export type ReservationImportItem = {
   status?: string | null;
   payment_status?: string | null;
   channel?: string | null;
+  created_at?: string | null;
   checkin_date?: string | null;
   checkout_date?: string | null;
   checkin_time?: string | null;
@@ -73,11 +74,41 @@ export type ReservationImportItem = {
   payments?: ReservationImportPayment[] | null;
 };
 
+export type EstablishmentBootstrapInventory = {
+  buildings?: Array<{ external_code: string; name?: string | null }>;
+  categories?: Array<{
+    external_code: string;
+    name?: string | null;
+    building_external_code?: string | null;
+    base_price?: number | string | null;
+    capacity_adults?: number | null;
+  }>;
+  rooms?: Array<{
+    external_code: string;
+    room_number?: string | null;
+    name?: string | null;
+    category_external_code: string;
+  }>;
+  pricing_plans?: Array<{
+    external_code: string;
+    name?: string | null;
+    category_external_codes?: string[] | null;
+  }>;
+};
+
 export type ReservationImportPayload = {
   version?: string;
   exported_at?: string;
   establishment?: { id?: string; external_code?: string };
+  inventory?: EstablishmentBootstrapInventory;
   reservations?: ReservationImportItem[];
+};
+
+export type BootstrapAutoCreateSelection = {
+  buildings?: string[];
+  categories?: string[];
+  rooms?: string[];
+  pricing_plans?: string[];
 };
 
 export type ReservationImportError = {

@@ -22,6 +22,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
+import {
+  EstablishmentBootstrapImportSection,
+  type EstablishmentBootstrapImportState,
+} from "@/components/establishments/EstablishmentBootstrapImportSection";
+import { useEstablishmentBootstrapImportFeature } from "@/hooks/useEstablishmentBootstrapImportFeature";
+import { applyEstablishmentBootstrap } from "@/lib/reservationImportApi";
 
 const UserDashboard = () => {
   const navigate = useNavigate();
@@ -43,6 +49,8 @@ const UserDashboard = () => {
   const [companyDialogOpen, setCompanyDialogOpen] = useState(false);
   const [establishmentDialogOpen, setEstablishmentDialogOpen] = useState(false);
   const [companyFormData, setCompanyFormData] = useState({ name: "", cnpj: "", email: "" });
+  const [bootstrapImport, setBootstrapImport] = useState<EstablishmentBootstrapImportState | null>(null);
+  const { enabled: bootstrapImportEnabled } = useEstablishmentBootstrapImportFeature(selectedCompanyId);
   const [establishmentFormData, setEstablishmentFormData] = useState({ 
     name: "", 
     type: "hotel",
@@ -348,6 +356,22 @@ const UserDashboard = () => {
       });
       setEstablishmentDialogOpen(false);
       setEstablishmentFormData({ name: "", type: "hotel", manager_user_id: "__current_user__" });
+
+      if (bootstrapImport && selectedCompanyId) {
+        try {
+          await applyEstablishmentBootstrap({
+            companyId: selectedCompanyId,
+            establishmentId: establishment.id,
+            payload: bootstrapImport.payload,
+            autoCreate: bootstrapImport.autoCreate,
+          });
+          toast.success("Configuração e reservas importadas com sucesso");
+        } catch (importErr: unknown) {
+          const msg = importErr instanceof Error ? importErr.message : String(importErr);
+          toast.error(`Estabelecimento criado, mas a importação falhou: ${msg}`);
+        }
+        setBootstrapImport(null);
+      }
       
       // Selecionar o estabelecimento criado e navegar para o PMS
       setSelectedEstablishment(establishment);
@@ -375,6 +399,7 @@ const UserDashboard = () => {
   const openCreateEstablishment = (companyId: string) => {
     setSelectedCompanyId(companyId);
     setEstablishmentFormData({ name: "", type: "hotel", manager_user_id: "__current_user__" });
+    setBootstrapImport(null);
     setEstablishmentDialogOpen(true);
   };
 
@@ -462,7 +487,7 @@ const UserDashboard = () => {
       </Dialog>
 
       <Dialog open={establishmentDialogOpen} onOpenChange={setEstablishmentDialogOpen}>
-        <DialogContent>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Novo Estabelecimento</DialogTitle>
           </DialogHeader>
@@ -514,6 +539,14 @@ const UserDashboard = () => {
                 Selecione o funcionário que será o gerente deste estabelecimento. Se não selecionar, você será o gerente.
               </p>
             </div>
+            {selectedCompanyId && (
+              <EstablishmentBootstrapImportSection
+                companyId={selectedCompanyId}
+                enabled={bootstrapImportEnabled}
+                value={bootstrapImport}
+                onChange={setBootstrapImport}
+              />
+            )}
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setEstablishmentDialogOpen(false)}>
                 Cancelar

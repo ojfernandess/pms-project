@@ -204,6 +204,16 @@ const INCREMENTAL_PATCHES = [
     ],
     alwaysApply: true,
   },
+  {
+    migrationSql: "financial_ar_ap/20251118160000_financial_title_settlements_phase2.sql",
+    checks: [
+      {
+        name: "register_receivable_settlement",
+        args:
+          "p_receivable_id uuid, p_amount numeric, p_effective_date date, p_payment_method text, p_reference text, p_idempotency_key text, p_notes text, p_batch_id uuid",
+      },
+    ],
+  },
 ];
 
 async function applyIncrementalPatches(client, url, rpcDir) {
@@ -228,12 +238,16 @@ async function applyIncrementalPatches(client, url, rpcDir) {
       console.log("=== Patch incremental: pgcrypto-bootstrap.sql (crypt ausente) ===");
       applySqlFileWithPsql(url, pgcryptoBootstrap, { stopOnError: true });
     }
-    const filePath = path.normalize(path.join(rpcDir, patch.sql));
+    const filePath = patch.migrationSql
+      ? path.normalize(path.join(migrationDir, patch.migrationSql))
+      : path.normalize(path.join(rpcDir, patch.sql));
     if (!fs.existsSync(filePath)) {
       console.error(`Patch em falta: ${filePath}`);
       continue;
     }
-    console.log(`=== Patch incremental: ${patch.sql} (RPC obrigatória ausente) ===`);
+    console.log(
+      `=== Patch incremental: ${patch.migrationSql || patch.sql} (RPC obrigatória ausente) ===`,
+    );
     const ok = applySqlFileWithPsql(url, filePath, { stopOnError: true });
     if (!ok) {
       console.error(`Patch ${patch.sql} falhou — veja erros psql acima.`);

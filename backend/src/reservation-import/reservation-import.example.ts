@@ -7,6 +7,13 @@ export const RESERVATION_IMPORT_EXAMPLE: ReservationImportPayload = {
     id: "00000000-0000-0000-0000-000000000000",
     external_code: "HOTEL-DEMO",
   },
+  inventory: {
+    categories: [
+      { external_code: "STD", name: "Standard", base_price: 250 },
+    ],
+    rooms: [{ external_code: "101", room_number: "101", category_external_code: "STD" }],
+    pricing_plans: [{ external_code: "BAR", name: "Melhor tarifa disponível" }],
+  },
   reservations: [
     {
       external_id: "PMS-ORIGEM-1001",
@@ -15,6 +22,7 @@ export const RESERVATION_IMPORT_EXAMPLE: ReservationImportPayload = {
       status: "confirmed",
       payment_status: "paid",
       channel: "import",
+      created_at: "2026-11-18T10:30:00.000Z",
       checkin_date: "2026-12-10",
       checkout_date: "2026-12-12",
       checkin_time: "14:00",

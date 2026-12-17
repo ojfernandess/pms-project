@@ -1,5 +1,13 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import { PrismaService } from "./prisma.service";
+
+const REGISTER_RECEIVABLE_SETTLEMENT_SIG =
+  "public.register_receivable_settlement(uuid,numeric,date,text,text,text,text,uuid)";
+const FINANCIAL_SETTLEMENTS_PHASE2_REL =
+  "financial_ar_ap/20251118160000_financial_title_settlements_phase2.sql";
 
 @Injectable()
 export class SchemaReadinessService implements OnModuleInit {
@@ -13,6 +21,11 @@ export class SchemaReadinessService implements OnModuleInit {
   /** Garante DDL do extrato Stripe (idempotente). Pode ser chamado antes de sync manual. */
   async ensureStripeBalanceTransactions(): Promise<void> {
     await this.applyStripeBalanceTransactionsTable();
+  }
+
+  /** RPCs/tabelas de quitação AR/AP (register_receivable_settlement). */
+  async ensureFinancialTitleSettlements(): Promise<void> {
+    await this.applyFinancialTitleSettlementsPhase2();
   }
 
   async onModuleInit(): Promise<void> {
@@ -44,6 +57,7 @@ export class SchemaReadinessService implements OnModuleInit {
       await this.applyPaymentsIsRefundColumn();
       await this.applyStripeBalanceTransactionsTable();
       await this.applyPaymentTypesInstallmentSalesFlag();
+      await this.applyFinancialTitleSettlementsPhase2();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Validacao de schema falhou: ${message}`);
@@ -267,6 +281,96 @@ export class SchemaReadinessService implements OnModuleInit {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`Não foi possível garantir tabela stripe_balance_transactions: ${message}`);
+    }
+  }
+
+  private resolvePrintDatabaseUrlScript(): string | null {
+    const candidates = [
+      join(process.cwd(), "scripts/print-database-url-libpq.mjs"),
+      join(process.cwd(), "backend/scripts/print-database-url-libpq.mjs"),
+      join(__dirname, "..", "..", "scripts/print-database-url-libpq.mjs"),
+    ];
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  private resolvePsqlDatabaseUrl(databaseUrl: string): string {
+    const script = this.resolvePrintDatabaseUrlScript();
+    if (!script) return databaseUrl;
+    const result = spawnSync("node", [script], {
+      encoding: "utf8",
+      env: { ...process.env, DATABASE_URL: databaseUrl },
+      maxBuffer: 1024 * 1024,
+    });
+    const normalized = result.stdout?.trim();
+    if (result.status === 0 && normalized) return normalized;
+    return databaseUrl;
+  }
+
+  private resolveMigrationFile(relativePath: string): string | null {
+    const candidates = [
+      join(process.cwd(), "scripts/migration", relativePath),
+      join(process.cwd(), "backend/scripts/migration", relativePath),
+      join(__dirname, "..", "..", "scripts/migration", relativePath),
+      join(__dirname, "..", "..", "..", "scripts/migration", relativePath),
+    ];
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  private async hasRegisterReceivableSettlementRpc(): Promise<boolean> {
+    const rows = await this.prisma.$queryRaw<{ ok: boolean }[]>`
+      SELECT to_regprocedure(${REGISTER_RECEIVABLE_SETTLEMENT_SIG}) IS NOT NULL AS ok
+    `;
+    return rows[0]?.ok === true;
+  }
+
+  private async applyFinancialTitleSettlementsPhase2(): Promise<void> {
+    if (!this.schemaReady) return;
+    try {
+      if (await this.hasRegisterReceivableSettlementRpc()) return;
+
+      const filePath = this.resolveMigrationFile(FINANCIAL_SETTLEMENTS_PHASE2_REL);
+      if (!filePath) {
+        this.logger.warn(
+          `RPC register_receivable_settlement ausente e migração ${FINANCIAL_SETTLEMENTS_PHASE2_REL} não encontrada no disco.`,
+        );
+        return;
+      }
+
+      const databaseUrl = process.env.DATABASE_URL?.trim();
+      if (!databaseUrl) {
+        this.logger.warn("DATABASE_URL ausente — não foi possível aplicar quitações AR/AP.");
+        return;
+      }
+
+      const psqlUrl = this.resolvePsqlDatabaseUrl(databaseUrl);
+
+      this.logger.warn(
+        `RPC register_receivable_settlement ausente — aplicando ${FINANCIAL_SETTLEMENTS_PHASE2_REL} via psql.`,
+      );
+      const result = spawnSync("psql", [psqlUrl, "-v", "ON_ERROR_STOP=1", "-f", filePath], {
+        encoding: "utf8",
+        maxBuffer: 12 * 1024 * 1024,
+      });
+      if (result.stdout?.trim()) this.logger.log(result.stdout.trim());
+      if (result.stderr?.trim()) this.logger.warn(result.stderr.trim());
+      if (result.status !== 0) {
+        throw new Error(`psql saiu com código ${result.status ?? "desconhecido"}`);
+      }
+
+      if (await this.hasRegisterReceivableSettlementRpc()) {
+        this.logger.log("Quitações AR/AP (financial_title_settlements phase2) garantidas.");
+      } else {
+        throw new Error("register_receivable_settlement ainda ausente após migração phase2");
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Não foi possível garantir register_receivable_settlement: ${message}`);
     }
   }
 

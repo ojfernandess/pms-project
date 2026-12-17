@@ -68,6 +68,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import {
+  EstablishmentBootstrapImportSection,
+  type EstablishmentBootstrapImportState,
+} from "@/components/establishments/EstablishmentBootstrapImportSection";
+import { useEstablishmentBootstrapImportFeature } from "@/hooks/useEstablishmentBootstrapImportFeature";
+import { applyEstablishmentBootstrap } from "@/lib/reservationImportApi";
 import { invalidateLogConfigCache } from "@/lib/logger";
 import { WebCheckinDomainHelp } from "@/components/site-settings/WebCheckinDomainHelp";
 import { PlatformCustomDomainsManager } from "@/components/super-admin/PlatformCustomDomainsManager";
@@ -672,6 +678,10 @@ const SuperAdmin = () => {
     slug: "",
     type: "hotel",
   });
+  const [bootstrapImport, setBootstrapImport] = useState<EstablishmentBootstrapImportState | null>(null);
+  const { enabled: bootstrapImportEnabled } = useEstablishmentBootstrapImportFeature(
+    establishmentFormData.company_id || null,
+  );
   const establishmentSlugValidation = useSlugValidation({
     entityType: "establishment",
     slug: establishmentFormData.slug,
@@ -1207,8 +1217,24 @@ const SuperAdmin = () => {
         });
         toast.success("Estabelecimento atualizado com sucesso!");
       } else {
-      await createEstablishment(establishmentFormData);
-        toast.success("Estabelecimento criado com sucesso!");
+        const created = await createEstablishment(establishmentFormData);
+        if (bootstrapImport && establishmentFormData.company_id) {
+          try {
+            await applyEstablishmentBootstrap({
+              companyId: establishmentFormData.company_id,
+              establishmentId: created.id,
+              payload: bootstrapImport.payload,
+              autoCreate: bootstrapImport.autoCreate,
+            });
+            toast.success("Estabelecimento criado e importação aplicada com sucesso");
+          } catch (importErr: unknown) {
+            const msg = importErr instanceof Error ? importErr.message : String(importErr);
+            toast.error(`Estabelecimento criado, mas a importação falhou: ${msg}`);
+          }
+        } else {
+          toast.success("Estabelecimento criado com sucesso!");
+        }
+        setBootstrapImport(null);
       }
       setEstablishmentDialogOpen(false);
       setEstablishmentFormData({ company_id: "", name: "", slug: "", type: "hotel" });
@@ -2944,10 +2970,11 @@ const SuperAdmin = () => {
           if (!open) {
             setSelectedEstablishmentForEdit(null);
             setEstablishmentFormData({ company_id: "", name: "", slug: "", type: "hotel" });
+            setBootstrapImport(null);
           }
         }}
       >
-        <DialogContent>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{selectedEstablishmentForEdit ? "Editar Estabelecimento" : "Novo Estabelecimento"}</DialogTitle>
           </DialogHeader>
@@ -3021,11 +3048,19 @@ const SuperAdmin = () => {
                 </SelectContent>
               </Select>
             </div>
+            {!selectedEstablishmentForEdit && establishmentFormData.company_id && (
+              <EstablishmentBootstrapImportSection
+                companyId={establishmentFormData.company_id}
+                enabled={bootstrapImportEnabled}
+                value={bootstrapImport}
+                onChange={setBootstrapImport}
+              />
+            )}
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => setEstablishmentDialogOpen(false)}>
                 Cancelar
               </Button>
-              <Button type="submit">Criar</Button>
+              <Button type="submit">{selectedEstablishmentForEdit ? "Salvar" : "Criar"}</Button>
             </div>
           </form>
         </DialogContent>
@@ -3227,6 +3262,7 @@ const FeatureFlagsManager = () => {
     rate_recommendations: { enabled: false, establishment_ids: [] },
     availability_map: { enabled: false, establishment_ids: [] },
     reservation_import_export: { enabled: false, establishment_ids: [] },
+    establishment_bootstrap_import: { enabled: false, company_ids: [] },
   });
   const [expandedFeature, setExpandedFeature] = useState<string | null>(null);
   const [expandedCompanies, setExpandedCompanies] = useState<Set<string>>(new Set());
@@ -3262,6 +3298,9 @@ const FeatureFlagsManager = () => {
         reservation_import_export: typeof fe.reservation_import_export === 'boolean'
           ? { enabled: fe.reservation_import_export, establishment_ids: [] }
           : (fe.reservation_import_export || { enabled: false, establishment_ids: [] }),
+        establishment_bootstrap_import: typeof fe.establishment_bootstrap_import === 'boolean'
+          ? { enabled: fe.establishment_bootstrap_import, company_ids: [] }
+          : (fe.establishment_bootstrap_import || { enabled: false, company_ids: [] }),
         booking_engine_enabled: typeof fe.booking_engine_enabled === 'boolean'
           ? { enabled: fe.booking_engine_enabled, company_ids: [] }
           : (fe.booking_engine_enabled || { enabled: false, company_ids: [] }),
@@ -3303,7 +3342,8 @@ const FeatureFlagsManager = () => {
       feature === 'booking_engine_advanced_customization_enabled' ||
       feature === 'checkin_charge_enabled' ||
       feature === 'crm' ||
-      feature === 'reservation_import_export';
+      feature === 'reservation_import_export' ||
+      feature === 'establishment_bootstrap_import';
 
     if (isStructured) {
       // Determinar qual tipo de ID usar baseado na feature
@@ -3313,7 +3353,8 @@ const FeatureFlagsManager = () => {
                             feature === 'booking_engine_custom_domain_enabled' ||
                             feature === 'booking_engine_advanced_customization_enabled' ||
                             feature === 'checkin_charge_enabled' ||
-                            feature === 'crm';
+                            feature === 'crm' ||
+                            feature === 'establishment_bootstrap_import';
       const idKey = usesCompanyIds ? 'company_ids' : 'establishment_ids';
       
       const currentConfig = typeof newFeatures[feature] === 'object' && newFeatures[feature] !== null
@@ -3644,6 +3685,15 @@ const FeatureFlagsManager = () => {
       icon: ArrowLeftRight,
       supportsCompanies: false,
       supportsEstablishments: true,
+    },
+    {
+      key: "establishment_bootstrap_import" as const,
+      label: "Importar configuração ao criar estabelecimento",
+      description:
+        "No cadastro de novo estabelecimento, permite anexar JSON (inventário + reservas) e criar automaticamente categorias, quartos e tarifários pelo de-para.",
+      icon: Upload,
+      supportsCompanies: true,
+      supportsEstablishments: false,
     },
   ];
 

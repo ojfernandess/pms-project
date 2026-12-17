@@ -166,6 +166,13 @@ export class DataService {
 
   async rpc(name: string, args: Record<string, unknown> | null, user: SessionUser | null): Promise<QueryResult> {
     if (!RPCS.has(name)) return { data: null, error: { message: `Função não disponível: ${name}` }, count: null };
+    if (
+      name === "register_receivable_settlement" ||
+      name === "register_receivable_settlement_batch" ||
+      name === "register_payable_settlement"
+    ) {
+      await this.schemaReadiness.ensureFinancialTitleSettlements();
+    }
     try {
       const data = await this.withRole(user, async (tx) => {
         const signatures = await tx.$queryRaw<{ args: string; retset: boolean; ret: string }[]>`
