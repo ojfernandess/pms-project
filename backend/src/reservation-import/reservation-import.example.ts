@@ -8,6 +8,8 @@ export const RESERVATION_IMPORT_EXAMPLE: ReservationImportPayload = {
       "Obrigatório no modelo: data/hora de criação da reserva (ISO 8601). Ex.: 2026-11-18T10:30:00.000Z",
     "reservations[].mapping.room_external_code":
       "Número ou código do quarto no PMS de origem; vincula por external_pms_code ou room_number (ex.: \"44\")",
+    "reservations[].mapping.pricing_plan_external_code":
+      "Código do tarifário no PMS de origem; vincula por Código externo (De/Para) em Planos ou cria \"Tarifário {código}\" na importação",
   },
   establishment: {
     id: "00000000-0000-0000-0000-000000000000",

@@ -469,14 +469,10 @@ export class ReservationImportService {
       item,
       index,
     );
-    const plan = await this.resolveByExternalCode(
-      "pricing_plans",
+    const plan = await this.resolvePricingPlanForImport(
       establishmentId,
       mapping.pricing_plan_external_code,
-      "pricing_plan_external_code",
-      item,
-      index,
-      false,
+      category.id,
     );
     if (mapping.building_external_code) {
       await this.resolveByExternalCode(
@@ -893,6 +889,18 @@ export class ReservationImportService {
       where: { establishment_id: establishmentId, external_pms_code: externalCode },
     });
     if (existing) return existing;
+    const byCode = await this.prisma.pricing_plans.findFirst({
+      where: { establishment_id: establishmentId, code: externalCode },
+    });
+    if (byCode) {
+      if (!byCode.external_pms_code) {
+        return this.prisma.pricing_plans.update({
+          where: { id: byCode.id },
+          data: { external_pms_code: externalCode },
+        });
+      }
+      return byCode;
+    }
     return this.prisma.pricing_plans.create({
       data: {
         establishment_id: establishmentId,
@@ -994,6 +1002,39 @@ export class ReservationImportService {
       });
     }
     return room;
+  }
+
+  /**
+   * pricing_plan_external_code no JSON é o ID/código do tarifário no PMS de origem.
+   * Resolve por external_pms_code (e por `code` interno); cria e vincula à categoria se faltar.
+   */
+  private async resolvePricingPlanForImport(
+    establishmentId: string,
+    code: string | null | undefined,
+    categoryId: string,
+  ) {
+    const value = code != null ? String(code).trim() : "";
+    if (!value) return null;
+
+    let plan = await this.prisma.pricing_plans.findFirst({
+      where: { establishment_id: establishmentId, external_pms_code: value },
+    });
+    if (!plan) {
+      plan = await this.prisma.pricing_plans.findFirst({
+        where: { establishment_id: establishmentId, code: value },
+      });
+      if (plan && !plan.external_pms_code) {
+        plan = await this.prisma.pricing_plans.update({
+          where: { id: plan.id },
+          data: { external_pms_code: value },
+        });
+      }
+    }
+    if (!plan) {
+      plan = await this.ensurePricingPlan(establishmentId, value, `Tarifário ${value}`);
+    }
+    await this.ensurePricingPlanCategory(plan.id, categoryId);
+    return plan;
   }
 
   private async upsertClient(establishmentId: string, person?: ReservationImportPerson | null) {
