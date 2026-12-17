@@ -57,7 +57,7 @@ export function mergeBootstrapDisplayNamesIntoPayload(
       upsertByCode(inv.rooms, row.external_code, {
         external_code: row.external_code,
         name,
-        room_number: row.suggested_name,
+        room_number: row.external_code,
         category_external_code: row.category_external_code || "",
       });
     } else if (row.kind === "pricing_plan") {

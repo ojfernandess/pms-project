@@ -53,6 +53,7 @@ export type ReservationImportItem = {
   status?: string | null;
   payment_status?: string | null;
   channel?: string | null;
+  /** Data/hora de criação da reserva no PMS de origem (ISO 8601, ex. 2026-11-18T10:30:00.000Z) */
   created_at?: string | null;
   checkin_date?: string | null;
   checkout_date?: string | null;
@@ -96,10 +97,15 @@ export type EstablishmentBootstrapInventory = {
   }>;
 };
 
+/** Documentação opcional no JSON (ignorada na importação). */
+export type ReservationImportFieldHints = Record<string, string>;
+
 export type ReservationImportPayload = {
   version?: string;
   exported_at?: string;
   establishment?: { id?: string; external_code?: string };
+  /** Guia dos campos do modelo; não altera o processamento da importação. */
+  field_hints?: ReservationImportFieldHints;
   inventory?: EstablishmentBootstrapInventory;
   reservations?: ReservationImportItem[];
 };

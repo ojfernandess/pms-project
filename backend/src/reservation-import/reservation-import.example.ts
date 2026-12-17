@@ -3,6 +3,12 @@ import type { ReservationImportPayload } from "./reservation-import.types";
 export const RESERVATION_IMPORT_EXAMPLE: ReservationImportPayload = {
   version: "1.0",
   exported_at: "2026-11-21T12:00:00.000Z",
+  field_hints: {
+    "reservations[].created_at":
+      "Obrigatório no modelo: data/hora de criação da reserva (ISO 8601). Ex.: 2026-11-18T10:30:00.000Z",
+    "reservations[].mapping.room_external_code":
+      "Número ou código do quarto no PMS de origem; vincula por external_pms_code ou room_number (ex.: \"44\")",
+  },
   establishment: {
     id: "00000000-0000-0000-0000-000000000000",
     external_code: "HOTEL-DEMO",

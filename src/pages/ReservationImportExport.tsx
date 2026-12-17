@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Navigate, useParams } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ type ReservationImportExportProps = {
 export function ReservationImportExportPanel({ embedded = false }: ReservationImportExportProps) {
   const { establishmentId: routeEstId } = useParams();
   const { enabled, establishmentId } = useReservationImportExportFeature();
+  const queryClient = useQueryClient();
   const [checkinFrom, setCheckinFrom] = useState("");
   const [checkinTo, setCheckinTo] = useState("");
   const [status, setStatus] = useState("all");
@@ -60,6 +62,8 @@ export function ReservationImportExportPanel({ embedded = false }: ReservationIm
         if (next.status === "completed" || next.status === "failed") {
           setImporting(false);
           if (next.status === "completed") {
+            await queryClient.invalidateQueries({ queryKey: ["reservations"] });
+            await queryClient.invalidateQueries({ queryKey: ["occupancy_map_rooms"] });
             toast.success(
               `Importação concluída: ${next.created_count} criadas, ${next.updated_count} atualizadas, ${next.error_count} erros`,
             );
@@ -162,7 +166,8 @@ export function ReservationImportExportPanel({ embedded = false }: ReservationIm
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Importação e exportação de reservas</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            JSON com hóspede, responsável financeiro, check-in, valores e pagamentos.
+            JSON com hóspede, responsável financeiro,{" "}
+            <code className="text-xs">created_at</code> (ISO 8601), datas, valores e pagamentos.
           </p>
         </div>
       )}

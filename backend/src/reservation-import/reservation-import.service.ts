@@ -431,14 +431,12 @@ export class ReservationImportService {
       index,
       true,
     );
-    const room = await this.resolveByExternalCode(
-      "rooms",
+    const room = await this.resolveRoomForImport(
       establishmentId,
       mapping.room_external_code,
-      "room_external_code",
+      category.id,
       item,
       index,
-      false,
     );
     const plan = await this.resolveByExternalCode(
       "pricing_plans",
@@ -780,6 +778,18 @@ export class ReservationImportService {
       where: { establishment_id: establishmentId, external_pms_code: externalCode },
     });
     if (existing) return existing;
+    const byNumber = await this.prisma.rooms.findFirst({
+      where: { establishment_id: establishmentId, room_number: opts.roomNumber },
+    });
+    if (byNumber) {
+      if (!byNumber.external_pms_code) {
+        return this.prisma.rooms.update({
+          where: { id: byNumber.id },
+          data: { external_pms_code: externalCode },
+        });
+      }
+      return byNumber;
+    }
     return this.prisma.rooms.create({
       data: {
         establishment_id: establishmentId,
@@ -848,6 +858,7 @@ export class ReservationImportService {
       where: { establishment_id: establishmentId, external_pms_code: value },
     });
     if (!row) {
+      if (!required) return null;
       throwImportError({
         code: "MAPPING_NOT_FOUND",
         reservation_code: item.reservation_code,
@@ -859,6 +870,44 @@ export class ReservationImportService {
       });
     }
     return row;
+  }
+
+  /**
+   * room_external_code no JSON costuma ser o número do quarto no PMS de origem.
+   * Resolve por external_pms_code, depois por room_number; cria o quarto se necessário.
+   */
+  private async resolveRoomForImport(
+    establishmentId: string,
+    code: string | null | undefined,
+    categoryId: string,
+    item: ReservationImportItem,
+    index: number,
+  ) {
+    const value = code != null ? String(code).trim() : "";
+    if (!value) return null;
+
+    let room = await this.prisma.rooms.findFirst({
+      where: { establishment_id: establishmentId, external_pms_code: value },
+    });
+    if (!room) {
+      room = await this.prisma.rooms.findFirst({
+        where: { establishment_id: establishmentId, room_number: value },
+      });
+      if (room && !room.external_pms_code) {
+        room = await this.prisma.rooms.update({
+          where: { id: room.id },
+          data: { external_pms_code: value },
+        });
+      }
+    }
+    if (!room) {
+      room = await this.ensureRoom(establishmentId, value, {
+        categoryId,
+        roomNumber: value,
+        name: `Quarto ${value}`,
+      });
+    }
+    return room;
   }
 
   private async upsertClient(establishmentId: string, person?: ReservationImportPerson | null) {
