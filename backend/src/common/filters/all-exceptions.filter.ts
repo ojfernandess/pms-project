@@ -70,6 +70,28 @@ export class AllExceptionsFilter implements ExceptionFilter {
   }
 }
 
+function isClientDisconnected(exception: unknown, request: Request): boolean {
+  if (!exception || typeof exception !== "object") return false;
+  const err = exception as { type?: string; message?: string; code?: string };
+  if (err.type === "request.aborted") return true;
+  if (err.code === "ECONNRESET" || err.code === "EPIPE") return true;
+  const msg = typeof err.message === "string" ? err.message.toLowerCase() : "";
+  if (msg.includes("request aborted") || msg.includes("socket hang up")) return true;
+  if ((request as Request & { aborted?: boolean }).aborted) return true;
+  return false;
+}
+
+function resolveHttpStatus(exception: unknown, payloadTooLarge: boolean): number {
+  if (payloadTooLarge) return HttpStatus.PAYLOAD_TOO_LARGE;
+  if (exception instanceof HttpException) return exception.getStatus();
+  if (exception && typeof exception === "object") {
+    const err = exception as { status?: number; statusCode?: number };
+    const code = err.status ?? err.statusCode;
+    if (typeof code === "number" && code >= 400 && code < 600) return code;
+  }
+  return HttpStatus.INTERNAL_SERVER_ERROR;
+}
+
 function isPayloadTooLarge(exception: unknown): boolean {
   if (!exception || typeof exception !== "object") return false;
   const err = exception as { type?: string; status?: number; statusCode?: number; name?: string };
