@@ -33,8 +33,8 @@ import { CancelReservationDialog } from "@/components/reservations/CancelReserva
 import { MaintenanceTicketDialog } from "@/components/maintenance/MaintenanceTicketDialog";
 import PendingReservations from "@/pages/PendingReservations";
 import { formatCurrency, formatDate, formatReservationCreatedAt } from "@/lib/reservationUtils";
-import { format, parseISO, isValid, startOfMonth, endOfMonth } from "date-fns";
-import { dateInRange, enumerateStayNights } from "@/lib/financial/operatingReportEngine";
+import { format, parseISO, isValid } from "date-fns";
+import { useReservationMonthStats } from "@/hooks/useReservationMonthStats";
 import { ptBR } from "date-fns/locale";
 import { usePermissions } from "@/hooks/usePermissions";
 import { MoreVertical } from "lucide-react";
@@ -165,79 +165,7 @@ const Reservations = () => {
     }
   }, [dialogOpen, selectedReservationId]);
 
-  // Estatísticas do mês calendário atual (diária no mês) + lógica de pagamento do mapa
-  // - Confirmadas: valor base pago no período do mês
-  // - Pendentes / Não pagas: como antes, limitadas ao mês
-  const stats = useMemo(() => {
-    const now = new Date();
-    const monthStart = format(startOfMonth(now), "yyyy-MM-dd");
-    const monthEnd = format(endOfMonth(now), "yyyy-MM-dd");
-
-    const hasStayNightInCurrentMonth = (r: { checkin_date?: string; checkout_date?: string }) => {
-      if (!r.checkin_date || !r.checkout_date) return false;
-      const nights = enumerateStayNights(r.checkin_date, r.checkout_date);
-      return nights.some((night) => dateInRange(night, monthStart, monthEnd));
-    };
-
-    let confirmed = 0;
-    let pending = 0;
-    let unpaid = 0;
-    const today = new Date().toISOString().split("T")[0];
-    let checkinsToday = 0;
-
-    reservations.forEach((r: any) => {
-      if (!hasStayNightInCurrentMonth(r)) return;
-
-      // Pular status especiais que não dependem de pagamento
-      if (['blocked', 'cancelled', 'checkedin', 'checkedout', 'noshow', 'preregistration'].includes(r.status)) {
-        return;
-      }
-
-      const paidAmount = Number(r.paid_amount || 0);
-      const baseTotalAmount = Number(r.total_amount || 0);
-      
-      // Calcular total incluindo taxas extras
-      const serviceFeesTotal = (r.reservation_service_fees || []).reduce((sum: number, fee: any) => {
-        return sum + (Number(fee.amount || 0) * Number(fee.quantity || 1));
-      }, 0);
-      
-      const totalWithFees = baseTotalAmount + serviceFeesTotal;
-      
-      // Determinar em quais categorias a reserva se encaixa
-      let isConfirmed = false;
-      let isPending = false;
-      let isUnpaid = false;
-      
-      if (paidAmount === 0) {
-        // Sem pagamento = Não Pago
-        isUnpaid = true;
-      } else if (paidAmount >= baseTotalAmount && baseTotalAmount > 0) {
-        // Valor base pago = Confirmada
-        isConfirmed = true;
-        
-        // Verificar se há taxas pendentes
-        if (serviceFeesTotal > 0 && paidAmount < totalWithFees) {
-          // Base paga MAS com taxas pendentes = Também Pendente
-          isPending = true;
-        }
-      } else {
-        // Base não paga completamente = Pendente
-        isPending = true;
-      }
-      
-      // Contar em cada categoria (somente mês atual)
-      if (isConfirmed) confirmed++;
-      if (isPending) pending++;
-      if (isUnpaid) unpaid++;
-      
-      // Contar check-ins de hoje
-      if (r.checkin_date === today && (isConfirmed || isPending || isUnpaid)) {
-        checkinsToday++;
-      }
-    });
-
-    return { confirmed, pending, unpaid, checkinsToday };
-  }, [reservations]);
+  const { stats } = useReservationMonthStats();
 
   // Filtrar reservas
   const filteredReservations = useMemo(() => {

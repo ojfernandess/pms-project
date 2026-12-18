@@ -684,6 +684,7 @@ export const ReservationCalendarMap = ({
     isError: reservationsError,
     error: reservationsFetchError,
     isSuccess: reservationsSuccess,
+    isPlaceholderData: mapReservationsPlaceholder,
     refetch: refetchMapReservations,
   } = useQuery({
     queryKey: ["reservations", establishmentId, mapPeriodKey?.start, mapPeriodKey?.end],
@@ -712,9 +713,15 @@ export const ReservationCalendarMap = ({
     refetchOnReconnect: true,
   });
 
+  const mapLoadingNewPeriod =
+    reservationsFetching && (reservationsPending || mapReservationsPlaceholder);
   const mapShowsLoadingState =
-    reservationsPending || (reservationsFetching && reservations.length === 0);
-  const mapShowsPartialRefresh = reservationsFetching && reservations.length > 0;
+    reservationsPending ||
+    (reservationsFetching && reservations.length === 0) ||
+    mapLoadingNewPeriod;
+  const mapShowsPartialRefresh =
+    reservationsFetching && reservations.length > 0 && !mapReservationsPlaceholder;
+  const mapHideReservationBands = mapLoadingNewPeriod;
 
   const { data: maintenanceTickets = [] } = useQuery({
     queryKey: ["maintenance_tickets_map", establishmentId, mapPeriodKey?.start, mapPeriodKey?.end],
@@ -832,6 +839,10 @@ export const ReservationCalendarMap = ({
   // Agrupar reservas por quarto (com validação)
   const reservationsByRoom = useMemo(() => {
     const grouped: Record<string, any[]> = {};
+
+    if (mapHideReservationBands) {
+      return grouped;
+    }
     
     if (!reservations || !Array.isArray(reservations)) {
       return grouped;
@@ -865,7 +876,7 @@ export const ReservationCalendarMap = ({
     });
     
     return grouped;
-  }, [reservations, normalizeDate]);
+  }, [reservations, normalizeDate, mapHideReservationBands]);
 
   // Função para verificar se uma data está ocupada
   // REGRA: Check-in INCLUSIVO (>=), Check-out EXCLUSIVO (<)
@@ -3227,6 +3238,7 @@ export const ReservationCalendarMap = ({
 
       {reservationsSuccess &&
         !reservationsFetching &&
+        !mapReservationsPlaceholder &&
         !reservationsError &&
         reservations.length === 0 &&
         mapPeriodKey && (
@@ -3427,7 +3439,10 @@ export const ReservationCalendarMap = ({
           <div className="relative">
             {mapShowsLoadingState && (
               <div
-                className="absolute inset-0 z-10 pointer-events-none bg-white/50 backdrop-blur-[1px]"
+                className={cn(
+                  "absolute inset-0 z-10 pointer-events-none backdrop-blur-[1px]",
+                  mapLoadingNewPeriod ? "bg-white/85" : "bg-white/50",
+                )}
                 aria-hidden
               >
                 <div className="space-y-0 border-t border-slate-100">

@@ -175,12 +175,42 @@ function hostnameFromOrigin(origin: string): string | null {
   }
 }
 
-/** Domínio registrável simples (ex.: pms.stayos.com.br → stayos.com.br). */
+/** Domínio registrável (ex.: pms.stayos.com.br → stayos.com.br; foo.com → foo.com). */
 function registrableDomain(hostname: string | null): string | null {
   if (!hostname) return null;
   const parts = hostname.split(".").filter(Boolean);
   if (parts.length < 2) return null;
+  if (parts.length >= 3 && parts[parts.length - 2] === "com" && parts[parts.length - 1] === "br") {
+    return parts.slice(-3).join(".");
+  }
   return parts.slice(-2).join(".");
+}
+
+const CORS_ALLOW_METHODS = ALLOWED_METHODS.join(", ");
+const CORS_ALLOW_HEADERS = ALLOWED_HEADERS.join(", ");
+
+/** Cabeçalhos CORS antes do handler (erros de body/502 ainda refletem Origin quando permitido). */
+export function createEarlyCorsMiddleware(
+  policy: CorsPolicy,
+  extraSync?: (origin: string) => boolean,
+) {
+  return (
+    req: { method?: string; headers: { origin?: string } },
+    res: {
+      setHeader: (name: string, value: string) => void;
+      status: (code: number) => { end: () => void };
+    },
+    next: () => void,
+  ) => {
+    applyCorsHeadersIfAllowed(req, res, policy, extraSync);
+    if (req.method === "OPTIONS") {
+      res.setHeader("Access-Control-Allow-Methods", CORS_ALLOW_METHODS);
+      res.setHeader("Access-Control-Allow-Headers", CORS_ALLOW_HEADERS);
+      res.status(204).end();
+      return;
+    }
+    next();
+  };
 }
 
 /** Hostnames sem esquema → https://origin (check-in dedicado no nginx). */

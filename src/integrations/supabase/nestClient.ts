@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "./types";
 import { resolvePmsApiUrl } from "@/lib/runtimeConfig";
 import { normalizeStorageObjectPath } from "@/lib/storageObjectPath";
+import { resilientFetch } from "@/lib/apiResilientFetch";
 
 const SESSION_KEY = "pms.auth.session";
 
@@ -284,11 +285,13 @@ export function createNestSupabase(): SupabaseClient<Database> {
     private async execute() {
       const { signal, cancel } = fetchSignal(this.signal);
       try {
-        const response = await fetch(`${apiBase()}/rest/v1/query`, {
-          method: "POST",
-          headers: await authHeaders(),
-          signal,
-          body: JSON.stringify({
+        const response = await resilientFetch(
+          `${apiBase()}/rest/v1/query`,
+          {
+            method: "POST",
+            headers: await authHeaders(),
+            signal,
+            body: JSON.stringify({
             action: this.action,
             table: this.table,
             select: this.selection,
@@ -304,7 +307,9 @@ export function createNestSupabase(): SupabaseClient<Database> {
             single: this.one === "single",
             maybeSingle: this.one === "maybe",
           }),
-        });
+          },
+          { signal },
+        );
         const body = await response.json().catch(() => ({ data: null, error: { message: `Erro ${response.status}` }, count: null }));
         if (!response.ok && !body.error) return { data: null, error: { message: `Erro ${response.status}` }, count: null };
         return { data: body.data ?? null, error: body.error ?? null, count: body.count ?? null };
@@ -345,12 +350,16 @@ export function createNestSupabase(): SupabaseClient<Database> {
     private async execute(): Promise<RpcResult> {
       const { signal, cancel } = fetchSignal(this.signal);
       try {
-        const response = await fetch(`${apiBase()}/rest/v1/rpc/${this.name}`, {
-          method: "POST",
-          headers: await authHeaders(),
-          signal,
-          body: JSON.stringify(this.args ?? {}),
-        });
+        const response = await resilientFetch(
+          `${apiBase()}/rest/v1/rpc/${this.name}`,
+          {
+            method: "POST",
+            headers: await authHeaders(),
+            signal,
+            body: JSON.stringify(this.args ?? {}),
+          },
+          { signal },
+        );
         const body = await response.json().catch(() => ({ data: null, error: { message: `Erro ${response.status}` } }));
         const mapCache = response.headers.get("X-PMS-Map-Cache");
         return {

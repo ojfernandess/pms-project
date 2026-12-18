@@ -5,7 +5,7 @@ import { json, raw } from "express";
 import type { Request, Response, NextFunction } from "express";
 import { AppModule } from "./app.module";
 import { AllExceptionsFilter } from "./common/filters/all-exceptions.filter";
-import { buildCorsOptions, createCorsPolicy } from "./config/cors-options";
+import { buildCorsOptions, createCorsPolicy, createEarlyCorsMiddleware } from "./config/cors-options";
 import { BookingEngineCorsCacheService } from "./infra/booking-engine-cors-cache.service";
 import { registerSocketRedisAdapter } from "./realtime/redis-adapter.shutdown";
 import { RedisIoAdapter } from "./realtime/redis-io.adapter";
@@ -53,8 +53,10 @@ async function bootstrap() {
 
   const bookingCors = app.get(BookingEngineCorsCacheService);
   const corsPolicy = createCorsPolicy(config);
+  const reflectBookingOrigin = (origin: string) => bookingCors.isAllowedOrigin(origin);
+  http.use(createEarlyCorsMiddleware(corsPolicy, reflectBookingOrigin));
   app.useGlobalFilters(
-    new AllExceptionsFilter(corsPolicy, (origin) => bookingCors.isAllowedOrigin(origin)),
+    new AllExceptionsFilter(corsPolicy, reflectBookingOrigin),
   );
   app.useGlobalPipes(
     new ValidationPipe({
