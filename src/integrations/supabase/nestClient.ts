@@ -316,6 +316,56 @@ export function createNestSupabase(): SupabaseClient<Database> {
     }
   }
 
+  type RpcResult = {
+    data: unknown;
+    error: { message: string; code?: string } | null;
+    mapCache?: "hit" | "miss";
+  };
+
+  class RpcBuilder implements PromiseLike<RpcResult> {
+    private signal: AbortSignal | undefined;
+
+    constructor(
+      private readonly name: string,
+      private readonly args?: Record<string, unknown>,
+    ) {}
+
+    abortSignal(signal: AbortSignal) {
+      this.signal = signal;
+      return this;
+    }
+
+    then<TResult1 = RpcResult, TResult2 = never>(
+      onfulfilled?: ((value: RpcResult) => TResult1 | PromiseLike<TResult1>) | null,
+      onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+    ): PromiseLike<TResult1 | TResult2> {
+      return this.execute().then(onfulfilled, onrejected);
+    }
+
+    private async execute(): Promise<RpcResult> {
+      const { signal, cancel } = fetchSignal(this.signal);
+      try {
+        const response = await fetch(`${apiBase()}/rest/v1/rpc/${this.name}`, {
+          method: "POST",
+          headers: await authHeaders(),
+          signal,
+          body: JSON.stringify(this.args ?? {}),
+        });
+        const body = await response.json().catch(() => ({ data: null, error: { message: `Erro ${response.status}` } }));
+        const mapCache = response.headers.get("X-PMS-Map-Cache");
+        return {
+          data: body.data ?? null,
+          error: body.error ?? (response.ok ? null : { message: `Erro ${response.status}` }),
+          mapCache: mapCache === "hit" || mapCache === "miss" ? mapCache : undefined,
+        };
+      } catch (error) {
+        return { data: null, error: { message: error instanceof Error ? error.message : "Erro de conexão" } };
+      } finally {
+        cancel();
+      }
+    }
+  }
+
   const auth = {
     async signInWithPassword(credentials: { email: string; password: string }) {
       try {
@@ -425,23 +475,8 @@ export function createNestSupabase(): SupabaseClient<Database> {
     schema() {
       return client;
     },
-    async rpc(name: string, args?: Record<string, unknown>) {
-      try {
-        const response = await fetch(`${apiBase()}/rest/v1/rpc/${name}`, {
-          method: "POST",
-          headers: await authHeaders(),
-          body: JSON.stringify(args ?? {}),
-        });
-        const body = await response.json().catch(() => ({ data: null, error: { message: `Erro ${response.status}` } }));
-        const mapCache = response.headers.get("X-PMS-Map-Cache");
-        return {
-          data: body.data ?? null,
-          error: body.error ?? (response.ok ? null : { message: `Erro ${response.status}` }),
-          mapCache: mapCache === "hit" || mapCache === "miss" ? mapCache : undefined,
-        };
-      } catch (error) {
-        return { data: null, error: { message: error instanceof Error ? error.message : "Erro de conexão" } };
-      }
+    rpc(name: string, args?: Record<string, unknown>) {
+      return new RpcBuilder(name, args);
     },
     channel(name: string) {
       return new NestChannel(name);
