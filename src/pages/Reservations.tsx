@@ -116,7 +116,8 @@ const Reservations = () => {
   const [pageSize, setPageSize] = useState<number>(20);
   const [sortBy, setSortBy] = useState<"recent" | "checkin_asc" | "checkin_desc">("recent");
 
-  const { reservations, isLoading, refetch, checkIn, checkOut, cancelReservation, updateReservation, replaceReservationRoom, confirmPreregistration } = useReservations();
+  const { reservations, isLoading, refetch, checkIn, checkOut, cancelReservation, updateReservation, replaceReservationRoom, confirmPreregistration } =
+    useReservations({ listQueryEnabled: activeTab !== "map" });
   const { canCreate, canUpdate, canDelete } = usePermissions();
   
   // Buscar pendências para mostrar indicador

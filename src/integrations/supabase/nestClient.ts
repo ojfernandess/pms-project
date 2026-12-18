@@ -113,10 +113,22 @@ export function createNestSupabase(): SupabaseClient<Database> {
   let socket: { connected: boolean; emit: (event: string, payload: unknown) => void; on: (event: string, cb: (payload: unknown) => void) => void; once: (event: string, cb: () => void) => void; disconnect: () => void } | null = null;
 
   const ensureSocket = async () => {
-    if (socket) return socket;
-    const { io } = await import("socket.io-client");
     const session = await currentSession();
-    const next = io(`${apiBase()}/realtime`, { auth: { token: session?.access_token ?? "" }, transports: ["websocket"] });
+    if (!session?.access_token) {
+      throw new Error("Sessão ausente para realtime");
+    }
+    if (socket?.connected) return socket;
+    if (socket) {
+      socket.disconnect();
+      socket = null;
+    }
+    const { io } = await import("socket.io-client");
+    const next = io(`${apiBase()}/realtime`, {
+      auth: { token: session.access_token },
+      transports: ["websocket"],
+      reconnectionAttempts: 5,
+      reconnectionDelay: 2000,
+    });
     next.on("postgres_changes", (payload: { eventType: string; table: string; new: Record<string, unknown> | null; old: Record<string, unknown> | null }) => {
       for (const channel of channels) channel.dispatch(payload);
     });
@@ -135,14 +147,21 @@ export function createNestSupabase(): SupabaseClient<Database> {
 
     subscribe(callback?: (status: string) => void) {
       channels.add(this);
-      void ensureSocket().then((sock) => {
-        const send = () => {
-          for (const handler of this.handlers) sock.emit("listen", { table: handler.table, filter: handler.filter, channel: this.name });
-          callback?.("SUBSCRIBED");
-        };
-        if (sock.connected) send();
-        else sock.once("connect", send);
-      });
+      void ensureSocket()
+        .then((sock) => {
+          const send = () => {
+            for (const handler of this.handlers) {
+              sock.emit("listen", { table: handler.table, filter: handler.filter, channel: this.name });
+            }
+            callback?.("SUBSCRIBED");
+          };
+          if (sock.connected) send();
+          else sock.once("connect", send);
+        })
+        .catch((err) => {
+          console.warn("Realtime indisponível:", err);
+          callback?.("CHANNEL_ERROR");
+        });
       return this;
     }
 

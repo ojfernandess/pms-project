@@ -15,6 +15,36 @@ export const RESERVATION_ROOM_CATEGORIES_EMBED_COLUMNS =
 export const RESERVATION_ROOM_CATEGORIES_LIST_EMBED_COLUMNS =
   "id, name, slug, type, color, day_use, privacy, bed_type, size_sqm, base_price, created_at, updated_at, building_id, abbreviation, courtesy_age, display_order, courtesy_limit, show_in_public, capacity_adults, capacity_children, minimum_occupancy, maximum_occupancy, standard_occupancy, accommodation_quantity, highlight_badge, establishment_id";
 
+/** Mapa de reservas: só colunas usadas na grade (sem embed de clientes). */
+export const RESERVATION_MAP_SELECT = `
+  id,
+  reservation_code,
+  establishment_id,
+  room_id,
+  category_id,
+  pricing_plan_id,
+  checkin_date,
+  checkout_date,
+  checkin_time,
+  checkout_time,
+  adults,
+  children,
+  status,
+  payment_status,
+  total_amount,
+  paid_amount,
+  guest_name,
+  channel,
+  notes,
+  created_at,
+  expiration_date,
+  lodging_reservation_id,
+  room_categories(${RESERVATION_ROOM_CATEGORIES_LIST_EMBED_COLUMNS}),
+  pricing_plans(id, name, external_pms_code, color, plan_type),
+  web_checkin(status, completed_at),
+  reservation_service_fees(amount, quantity)
+`;
+
 /** Lista principal (mapa/tabela): use em `useReservations` — mais leve que FULL. */
 export const RESERVATION_RELATIONS_LIST_SELECT = `
   *,

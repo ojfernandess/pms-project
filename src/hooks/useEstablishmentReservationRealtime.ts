@@ -14,8 +14,22 @@ type ChannelBundle = {
 
 let listenerCount = 0;
 let bundle: ChannelBundle | null = null;
+let refreshDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+const REALTIME_REFRESH_DEBOUNCE_MS = 1200;
+
+function scheduleReservationRefresh(queryClient: QueryClient) {
+  if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
+  refreshDebounceTimer = setTimeout(() => {
+    refreshDebounceTimer = null;
+    void refreshReservationQueries(queryClient);
+  }, REALTIME_REFRESH_DEBOUNCE_MS);
+}
 
 function teardownChannels() {
+  if (refreshDebounceTimer) {
+    clearTimeout(refreshDebounceTimer);
+    refreshDebounceTimer = null;
+  }
   if (!bundle) return;
   supabase.removeChannel(bundle.reservationsChannel);
   supabase.removeChannel(bundle.paymentsChannel);
@@ -37,7 +51,7 @@ function attachRealtime(establishmentId: string, queryClient: QueryClient) {
         filter: `establishment_id=eq.${establishmentId}`,
       },
       () => {
-        void refreshReservationQueries(queryClient);
+        scheduleReservationRefresh(queryClient);
       },
     )
     .subscribe();
@@ -81,7 +95,7 @@ function attachRealtime(establishmentId: string, queryClient: QueryClient) {
             }
           }
         }
-        await refreshReservationQueries(queryClient);
+        scheduleReservationRefresh(queryClient);
       },
     )
     .subscribe();

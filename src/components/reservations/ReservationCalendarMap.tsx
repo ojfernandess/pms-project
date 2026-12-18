@@ -17,6 +17,7 @@ import { useRateSystem } from "@/hooks/useRateSystem";
 import { supabase } from "@/integrations/supabase/client";
 import { getSelectedEstablishmentId } from "@/lib/establishmentUtils";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { RESERVATION_MAP_SELECT } from "@/lib/reservationRelationSelect";
 import { useNavigate, useParams } from "react-router-dom";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import { logActivity, createMoveDescription, createSwapDescription } from "@/lib/activityLogger";
@@ -659,21 +660,14 @@ export const ReservationCalendarMap = ({
       const start = format(visibleDates[0], "yyyy-MM-dd");
       const end = format(visibleDates[visibleDates.length - 1], "yyyy-MM-dd");
 
-      const reservationSelect = `
-          *,
-          room_categories(*),
-          web_checkin(status, completed_at),
-          reservation_service_fees(amount, quantity),
-          pricing_plans (*)
-        `;
-      const PAGE_SIZE = 1000;
+      const PAGE_SIZE = 2000;
       const allRows: any[] = [];
       let rangeFrom = 0;
       let hasMore = true;
       while (hasMore) {
         const { data, error } = await supabase
           .from("reservations")
-          .select(reservationSelect)
+          .select(RESERVATION_MAP_SELECT)
           .eq("establishment_id", currentEstablishmentId)
           // Buscar reservas que se sobrepõem ao período visível:
           // - checkout_date >= start (a reserva termina no início do período ou depois - ainda está ativa)

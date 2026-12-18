@@ -34,7 +34,13 @@ import {
 type ReservationInsert = TablesInsert<"reservations">;
 type ReservationUpdate = TablesUpdate<"reservations">;
 
-export const useReservations = () => {
+export type UseReservationsOptions = {
+  /** Lista completa para tabela; no mapa use false para não competir com a query da grade. */
+  listQueryEnabled?: boolean;
+};
+
+export const useReservations = (options?: UseReservationsOptions) => {
+  const listQueryEnabled = options?.listQueryEnabled !== false;
   const queryClient = useQueryClient();
   const { selectedEstablishment } = useEstablishment();
 
@@ -50,7 +56,8 @@ export const useReservations = () => {
   // Buscar todas as reservas com joins
   const reservationsQuery = useQuery({
     queryKey: ["reservations", selectedEstablishment?.id],
-    refetchInterval: 60000, // Refetch a cada minuto para verificar pré-reservas expiradas
+    enabled: listQueryEnabled && !!getEstablishmentId(),
+    refetchInterval: listQueryEnabled ? 60000 : false,
     queryFn: async () => {
       const establishmentId = getEstablishmentId();
       
@@ -88,32 +95,46 @@ export const useReservations = () => {
         // Não bloquear o carregamento se houver erro
       }
       
-      let query = supabase
-        .from("reservations")
-        .select(RESERVATION_RELATIONS_LIST_SELECT);
-      
-      if (establishmentId) {
-        query = query.eq("establishment_id", establishmentId);
+      const PAGE_SIZE = 500;
+      const allRows: unknown[] = [];
+      let rangeFrom = 0;
+      let hasMore = true;
+
+      while (hasMore) {
+        let query = supabase
+          .from("reservations")
+          .select(RESERVATION_RELATIONS_LIST_SELECT)
+          .is("lodging_reservation_id", null)
+          .order("checkin_date", { ascending: false })
+          .range(rangeFrom, rangeFrom + PAGE_SIZE - 1);
+
+        if (establishmentId) {
+          query = query.eq("establishment_id", establishmentId);
+        }
+
+        const { data, error } = await query;
+
+        if (error) {
+          console.error("Erro ao carregar reservas:", error);
+          toast.error("Erro ao carregar reservas");
+          throw error;
+        }
+
+        const chunk = data || [];
+        allRows.push(...chunk);
+        hasMore = chunk.length >= PAGE_SIZE;
+        rangeFrom += PAGE_SIZE;
       }
 
-      query = query.is("lodging_reservation_id", null);
-      
-      const { data, error } = await query.order("checkin_date", { ascending: false });
-
-      if (error) {
-        toast.error("Erro ao carregar reservas");
-        throw error;
-      }
-
-      if (data && data.length > 0) {
+      if (allRows.length > 0) {
         setTimeout(() => {
-          void reconcileLoadedReservationsPaymentStatus(data, establishmentId).catch((error) => {
+          void reconcileLoadedReservationsPaymentStatus(allRows as any[], establishmentId).catch((error) => {
             console.error("Erro ao reconciliar status por pagamento:", error);
           });
         }, 100);
       }
 
-      return data;
+      return allRows;
     },
   });
 
