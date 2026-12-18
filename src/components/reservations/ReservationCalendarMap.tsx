@@ -4526,6 +4526,34 @@ export const ReservationCalendarMap = ({
               }
 
               return <div ref={gridRef}>{result}</div>;
+            })()}
+          </div>
+        </div>
+      </Card>
+
+      {/* Dialog de criação rápida */}
+      {quickDialogData &&
+        (() => {
+          const quickCategory = categories.find((c: { id?: string }) => c.id === quickDialogData.category_id);
+          const isParking = quickCategory?.category_kind === "parking";
+          if (isParking) {
+            return (
+              <ParkingQuickReservationDialog
+                open={quickDialogOpen}
+                onOpenChange={(open) => {
+                  if (!open) {
+                    suppressQuickDialogUntilRef.current = Date.now() + 250;
+                  }
+                  setQuickDialogOpen(open);
+                  if (!open) setQuickDialogData(null);
+                }}
+                initialData={quickDialogData}
+                onComplete={() => {
+                  queryClient.invalidateQueries({ queryKey: ["reservations"] });
+                  queryClient.invalidateQueries({ queryKey: ["occupancy_map_rooms"] });
+                }}
+              />
+            );
           }
           return (
             <QuickReservationDialog
