@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { addDays, format, isValid, parse, startOfDay } from "date-fns";
+import {
+  addDays,
+  format,
+  setMonth,
+  setYear,
+  startOfDay,
+} from "date-fns";
 import { ptBR } from "date-fns/locale";
+import type { CaptionProps } from "react-day-picker";
+import { useNavigation } from "react-day-picker";
 import { CalendarIcon, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { Calendar } from "@/components/ui/calendar";
 import { Button } from "@/components/ui/button";
@@ -18,22 +26,116 @@ import { reservationMapCalendarYearBounds } from "@/lib/reservationMapViewport";
 const VIEW_DAY_OPTIONS = [7, 15, 30] as const;
 
 function formatMapTriggerDate(date: Date): string {
-  const month = format(date, "MMM", { locale: ptBR }).replace(/\./g, "").toLowerCase();
-  return `${format(date, "dd")} ${month}. ${format(date, "yyyy")}`;
+  const month = format(date, "MMM", { locale: ptBR });
+  return `${format(date, "dd")} de ${month} de ${format(date, "yyyy")}`;
 }
 
-function formatMapInputDate(date: Date): string {
+function formatShortDate(date: Date): string {
   return format(date, "dd/MM/yyyy");
 }
 
-function parseManualMapDate(text: string): Date | null {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  for (const pattern of ["dd/MM/yyyy", "d/M/yyyy", "dd-MM-yyyy", "d-M-yyyy"]) {
-    const parsed = parse(trimmed, pattern, new Date());
-    if (isValid(parsed)) return startOfDay(parsed);
-  }
-  return null;
+function capitalizeMonthLabel(displayMonth: Date): string {
+  const label = format(displayMonth, "MMMM yyyy", { locale: ptBR });
+  return label.charAt(0).toUpperCase() + label.slice(1);
+}
+
+type MapPickerCaptionProps = CaptionProps & {
+  yearFrom: number;
+  yearTo: number;
+};
+
+function MapPickerCaption({ displayMonth, yearFrom, yearTo }: MapPickerCaptionProps) {
+  const { goToMonth, previousMonth, nextMonth } = useNavigation();
+  const [periodOpen, setPeriodOpen] = useState(false);
+
+  const years = useMemo(() => {
+    const list: number[] = [];
+    for (let y = yearFrom; y <= yearTo; y++) list.push(y);
+    return list;
+  }, [yearFrom, yearTo]);
+
+  const months = useMemo(
+    () =>
+      Array.from({ length: 12 }, (_, i) => ({
+        value: i,
+        label: format(setMonth(new Date(2020, 0, 1), i), "MMMM", { locale: ptBR }),
+      })),
+    [],
+  );
+
+  return (
+    <div className="mb-2 flex items-center justify-between gap-1 px-0.5">
+      <button
+        type="button"
+        disabled={!previousMonth}
+        onClick={() => previousMonth && goToMonth(previousMonth)}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-40"
+        aria-label="Mês anterior"
+      >
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+
+      <Popover open={periodOpen} onOpenChange={setPeriodOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+          >
+            <span className="truncate capitalize">{capitalizeMonthLabel(displayMonth)}</span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent className="w-auto p-3" align="center" sideOffset={4}>
+          <div className="flex gap-2">
+            <Select
+              value={String(displayMonth.getMonth())}
+              onValueChange={(m) => {
+                goToMonth(setMonth(displayMonth, Number(m)));
+              }}
+            >
+              <SelectTrigger className="h-9 w-[130px] capitalize">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {months.map((m) => (
+                  <SelectItem key={m.value} value={String(m.value)} className="capitalize">
+                    {m.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={String(displayMonth.getFullYear())}
+              onValueChange={(y) => {
+                goToMonth(setYear(displayMonth, Number(y)));
+              }}
+            >
+              <SelectTrigger className="h-9 w-[100px]">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="max-h-56">
+                {years.map((y) => (
+                  <SelectItem key={y} value={String(y)}>
+                    {y}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </PopoverContent>
+      </Popover>
+
+      <button
+        type="button"
+        disabled={!nextMonth}
+        onClick={() => nextMonth && goToMonth(nextMonth)}
+        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 disabled:pointer-events-none disabled:opacity-40"
+        aria-label="Próximo mês"
+      >
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </div>
+  );
 }
 
 export type ReservationMapDateNavigatorProps = {
@@ -52,222 +154,188 @@ export function ReservationMapDateNavigator({
   className,
 }: ReservationMapDateNavigatorProps) {
   const yearBounds = useMemo(() => reservationMapCalendarYearBounds(), []);
+  const today = useMemo(() => startOfDay(new Date()), []);
+
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [pickerMonth, setPickerMonth] = useState(startDate);
-  const [inputValue, setInputValue] = useState(() => formatMapInputDate(startDate));
-  const [inputFocused, setInputFocused] = useState(false);
+  const [draftDate, setDraftDate] = useState(startDate);
 
   useEffect(() => {
-    if (!inputFocused) {
-      setInputValue(formatMapInputDate(startDate));
+    if (popoverOpen) {
+      setDraftDate(startDate);
+      setPickerMonth(startDate);
     }
-  }, [startDate, inputFocused]);
-
-  useEffect(() => {
-    if (popoverOpen) setPickerMonth(startDate);
   }, [popoverOpen, startDate]);
-
-  const commitManualDate = useCallback(() => {
-    const parsed = parseManualMapDate(inputValue);
-    if (parsed) {
-      onStartDateChange(parsed);
-      setInputValue(formatMapInputDate(parsed));
-    } else {
-      setInputValue(formatMapInputDate(startDate));
-    }
-    setInputFocused(false);
-  }, [inputValue, onStartDateChange, startDate]);
 
   const goToToday = useCallback(() => {
     const d = startOfDay(new Date());
     onStartDateChange(d);
-    setPickerMonth(d);
-    setInputValue(formatMapInputDate(d));
     setPopoverOpen(false);
   }, [onStartDateChange]);
 
-  const handleSelectDate = useCallback(
-    (date: Date | undefined) => {
-      if (!date) return;
-      const d = startOfDay(date);
-      onStartDateChange(d);
-      setInputValue(formatMapInputDate(d));
-      setPopoverOpen(false);
-    },
-    [onStartDateChange],
+  const pickTodayInPopover = useCallback(() => {
+    const d = startOfDay(new Date());
+    setDraftDate(d);
+    setPickerMonth(d);
+  }, []);
+
+  const applyDraft = useCallback(() => {
+    onStartDateChange(startOfDay(draftDate));
+    setPopoverOpen(false);
+  }, [draftDate, onStartDateChange]);
+
+  const captionComponent = useCallback(
+    (props: CaptionProps) => (
+      <MapPickerCaption {...props} yearFrom={yearBounds.fromYear} yearTo={yearBounds.toYear} />
+    ),
+    [yearBounds.fromYear, yearBounds.toYear],
   );
 
-  const viewDaySelectItems = useMemo(() => {
-    const set = new Set<number>([...VIEW_DAY_OPTIONS]);
-    if (!set.has(viewDays)) set.add(viewDays);
-    return [...set].sort((a, b) => a - b);
-  }, [viewDays]);
-
   return (
-    <div className={cn("flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-2.5", className)}>
+    <div
+      className={cn(
+        "flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end",
+        className,
+      )}
+    >
       <Popover open={popoverOpen} onOpenChange={setPopoverOpen}>
-        <div className="flex h-10 w-full sm:w-[min(100%,240px)] items-center rounded-xl border border-slate-200 bg-white shadow-sm transition-colors focus-within:border-blue-300 focus-within:ring-2 focus-within:ring-blue-100">
-          <CalendarIcon className="ml-3 h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-          <input
-            type="text"
-            inputMode="numeric"
-            autoComplete="off"
-            aria-label="Data inicial do mapa"
-            placeholder="dd/mm/aaaa"
-            className="min-w-0 flex-1 bg-transparent px-2 text-sm text-slate-800 outline-none placeholder:text-slate-400"
-            value={inputFocused ? inputValue : formatMapTriggerDate(startDate)}
-            onFocus={() => {
-              setInputFocused(true);
-              setInputValue(formatMapInputDate(startDate));
-            }}
-            onChange={(e) => setInputValue(e.target.value)}
-            onBlur={commitManualDate}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                commitManualDate();
-              }
-              if (e.key === "Escape") {
-                setInputValue(formatMapInputDate(startDate));
-                setInputFocused(false);
-                (e.target as HTMLInputElement).blur();
-              }
-            }}
-          />
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-r-xl border-l border-slate-200 text-slate-500 hover:bg-slate-50 hover:text-slate-700"
-              aria-label="Abrir calendário"
-            >
-              <ChevronDown className={cn("h-4 w-4 transition-transform", popoverOpen && "rotate-180")} />
-            </button>
-          </PopoverTrigger>
-        </div>
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 w-full justify-start gap-2 rounded-xl border-slate-200 bg-white px-3 text-left font-normal shadow-sm hover:bg-slate-50 sm:w-auto sm:min-w-[220px]"
+          >
+            <CalendarIcon className="h-4 w-4 shrink-0 text-blue-600" aria-hidden />
+            <span className="flex-1 truncate text-sm text-slate-800">{formatMapTriggerDate(startDate)}</span>
+            <ChevronDown
+              className={cn("h-4 w-4 shrink-0 text-slate-500 transition-transform", popoverOpen && "rotate-180")}
+            />
+          </Button>
+        </PopoverTrigger>
 
         <PopoverContent
-          className="w-[min(calc(100vw-2rem),320px)] rounded-xl border border-slate-200 p-0 shadow-lg"
+          className="w-[min(calc(100vw-2rem),328px)] rounded-2xl border border-slate-200 p-0 shadow-xl"
           align="start"
           sideOffset={8}
         >
-          <div className="border-b border-slate-100 px-3 pt-3 pb-2">
+          <div className="px-4 pt-4 pb-2">
             <Calendar
               mode="single"
-              selected={startDate}
+              selected={draftDate}
               month={pickerMonth}
               onMonthChange={setPickerMonth}
-              onSelect={handleSelectDate}
-              initialFocus
+              onSelect={(date) => date && setDraftDate(startOfDay(date))}
               showOutsideDays
-              captionLayout="dropdown-buttons"
-              fromYear={yearBounds.fromYear}
-              toYear={yearBounds.toYear}
               locale={ptBR}
               className="p-0"
+              components={{ Caption: captionComponent }}
               classNames={{
-                months: "flex flex-col",
-                month: "space-y-2 w-full",
-                caption: "flex items-center gap-2 mb-1 relative px-0.5",
+                months: "flex w-full flex-col",
+                month: "w-full space-y-1",
+                caption: "relative",
                 caption_label: "hidden",
-                caption_dropdowns: "flex flex-1 items-center gap-1.5",
-                dropdown:
-                  "h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 text-sm font-medium text-slate-800 capitalize focus:outline-none focus:ring-2 focus:ring-blue-100",
-                dropdown_month: "capitalize",
-                nav: "flex items-center gap-1 shrink-0",
-                nav_button:
-                  "h-8 w-8 rounded-lg border border-slate-200 bg-white p-0 opacity-100 shadow-none hover:bg-slate-50",
-                nav_button_previous: "static",
-                nav_button_next: "static",
+                nav: "hidden",
                 table: "w-full border-collapse",
-                head_row: "flex",
-                head_cell: "w-10 text-[10px] font-semibold uppercase tracking-wide text-slate-400",
-                row: "mt-1 flex w-full",
+                head_row: "flex mb-1",
+                head_cell:
+                  "w-10 text-center text-[11px] font-medium capitalize text-slate-400 first:rounded-l-md last:rounded-r-md",
+                row: "mt-0.5 flex w-full",
                 cell: "relative p-0 text-center text-sm focus-within:z-10 [&:has([aria-selected])]:bg-transparent",
                 day: cn(
-                  "h-10 w-10 rounded-lg p-0 font-medium text-slate-700",
+                  "h-10 w-10 rounded-xl p-0 font-medium text-slate-800",
                   "hover:bg-slate-100 aria-selected:hover:bg-blue-600",
                 ),
                 day_selected:
-                  "bg-blue-600 text-white hover:bg-blue-600 hover:text-white focus:bg-blue-600 focus:text-white",
+                  "bg-blue-600 text-white shadow-sm hover:bg-blue-600 hover:text-white focus:bg-blue-600 focus:text-white",
                 day_today:
-                  "font-semibold text-blue-800 ring-2 ring-inset ring-blue-200/80 bg-blue-50/50 aria-selected:bg-blue-600 aria-selected:text-white aria-selected:ring-0",
-                day_outside: "text-slate-300 opacity-100 aria-selected:text-white",
+                  "font-semibold text-blue-700 aria-selected:bg-blue-600 aria-selected:text-white",
+                day_outside: "text-slate-300 opacity-100 aria-selected:bg-blue-600 aria-selected:text-white",
                 day_disabled: "text-slate-300 opacity-50",
               }}
             />
           </div>
 
-          <div className="flex flex-col gap-2 border-b border-slate-100 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-slate-500">
-              Data selecionada:{" "}
-              <span className="font-medium text-slate-700">{formatMapInputDate(startDate)}</span>
-            </p>
-            <span className="inline-flex w-fit items-center rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700">
-              {viewDays} dias
-            </span>
-          </div>
-
-          <div className="p-2">
+          <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-4 py-3">
+            <button
+              type="button"
+              onClick={pickTodayInPopover}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 hover:text-blue-700"
+            >
+              <CalendarIcon className="h-4 w-4 shrink-0" />
+              <span>
+                Hoje • {formatShortDate(today)}
+              </span>
+            </button>
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
-              className="h-9 w-full justify-center text-sm font-medium text-blue-700 hover:bg-blue-50 hover:text-blue-800"
-              onClick={goToToday}
+              className="h-9 rounded-lg border-blue-600 px-4 text-sm font-semibold text-blue-600 hover:bg-blue-50 hover:text-blue-700"
+              onClick={applyDraft}
             >
-              Ir para hoje
+              Aplicar
             </Button>
           </div>
         </PopoverContent>
       </Popover>
 
-      <div className="flex items-center gap-1.5 sm:gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
           variant="outline"
-          size="sm"
-          className="h-10 px-3 rounded-xl border-slate-200 bg-white text-xs font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+          className="h-10 gap-2 rounded-xl border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
           onClick={goToToday}
         >
+          <CalendarIcon className="h-4 w-4 text-slate-500" />
           Hoje
         </Button>
 
-        <div className="flex overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-10 w-10 shrink-0 rounded-none border-0 text-slate-600 hover:bg-slate-50"
-            aria-label="Período anterior"
-            onClick={() => onStartDateChange(startOfDay(addDays(startDate, -viewDays)))}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <div className="w-px bg-slate-200" aria-hidden />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-10 w-10 shrink-0 rounded-none border-0 text-slate-600 hover:bg-slate-50"
-            aria-label="Próximo período"
-            onClick={() => onStartDateChange(startOfDay(addDays(startDate, viewDays)))}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-10 w-10 rounded-xl border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"
+          aria-label="Período anterior"
+          onClick={() => onStartDateChange(startOfDay(addDays(startDate, -viewDays)))}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
 
-        <Select value={String(viewDays)} onValueChange={(v) => onViewDaysChange(Number(v))}>
-          <SelectTrigger className="h-10 w-full sm:w-[108px] rounded-xl border-slate-200 bg-white text-xs shadow-sm">
-            <SelectValue placeholder="Período" />
-          </SelectTrigger>
-          <SelectContent>
-            {viewDaySelectItems.map((days) => (
-              <SelectItem key={days} value={String(days)}>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-10 w-10 rounded-xl border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"
+          aria-label="Próximo período"
+          onClick={() => onStartDateChange(startOfDay(addDays(startDate, viewDays)))}
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+
+        <div
+          className="inline-flex h-10 items-center rounded-xl border border-slate-200 bg-slate-100/90 p-1 shadow-sm"
+          role="group"
+          aria-label="Dias visíveis no mapa"
+        >
+          {VIEW_DAY_OPTIONS.map((days) => {
+            const active = viewDays === days;
+            return (
+              <button
+                key={days}
+                type="button"
+                onClick={() => onViewDaysChange(days)}
+                className={cn(
+                  "h-8 rounded-lg px-3 text-xs font-semibold transition-all",
+                  active
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "text-slate-600 hover:text-slate-900",
+                )}
+              >
                 {days} dias
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+              </button>
+            );
+          })}
+        </div>
       </div>
     </div>
   );
