@@ -34,7 +34,11 @@ export class DataController {
     if (user === undefined) return;
     const name = String(req.params.name || "");
     const result = await this.data.rpc(name, (req.body ?? {}) as Record<string, unknown>, user);
-    res.status(result.error ? 400 : 200).json(result);
+    if (result.meta?.mapCache) {
+      res.setHeader("X-PMS-Map-Cache", result.meta.mapCache);
+    }
+    const { meta: _meta, ...body } = result;
+    res.status(result.error ? 400 : 200).json(body);
   }
 
   @Get("storage/v1/bucket")

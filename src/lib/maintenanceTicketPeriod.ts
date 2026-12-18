@@ -100,3 +100,15 @@ export function isRoomDateBlockedByMaintenancePeriod(
     return isDateInMaintenancePeriod(date, t);
   });
 }
+
+/** Interseção entre período do ticket e intervalo visível do mapa (datas YYYY-MM-DD). */
+export function maintenanceTicketOverlapsMapRange(
+  ticket: MaintenanceTicketPeriodFields,
+  rangeStart: string,
+  rangeEnd: string,
+): boolean {
+  if (!isMaintenanceTicketActive(ticket)) return false;
+  const period = resolveMaintenancePeriod(ticket);
+  if (!period) return true;
+  return period.start <= rangeEnd && period.checkoutExclusive > rangeStart;
+}

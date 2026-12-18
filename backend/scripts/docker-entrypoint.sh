@@ -151,6 +151,20 @@ if [ -n "$PSQL_DATABASE_URL" ] && [ -f ./scripts/migration/reservation_import_ex
     || echo "WARN: reservation_import_export.sql falhou" >&2
 fi
 
+# Mapa de reservas: índice de overlap + RPC list_reservations_for_map (idempotente)
+if [ "${RESERVATION_MAP_MIGRATION_ON_START:-true}" = "true" ] && [ -n "$PSQL_DATABASE_URL" ]; then
+  if [ -f ./scripts/migration/reservation_map/20261218120000_reservation_map_date_range_index.sql ]; then
+    psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 \
+      -f ./scripts/migration/reservation_map/20261218120000_reservation_map_date_range_index.sql \
+      || echo "WARN: reservation_map date range index falhou" >&2
+  fi
+  if [ -f ./scripts/migration/reservation_map/20261218140000_list_reservations_for_map_rpc.sql ]; then
+    psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 \
+      -f ./scripts/migration/reservation_map/20261218140000_list_reservations_for_map_rpc.sql \
+      || echo "WARN: list_reservations_for_map RPC falhou" >&2
+  fi
+fi
+
 if [ -n "$PSQL_DATABASE_URL" ] && [ -f ./scripts/migration/user_establishment_preferences.sql ]; then
   psql "$PSQL_DATABASE_URL" -v ON_ERROR_STOP=1 -f ./scripts/migration/user_establishment_preferences.sql \
     || echo "WARN: user_establishment_preferences.sql falhou" >&2

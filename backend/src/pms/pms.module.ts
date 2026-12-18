@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { AuthModule } from "../auth/auth.module";
 import { EdgeModule } from "../edge/edge.module";
 import { RealtimeModule } from "../realtime/realtime.module";
+import { ReservationMapCacheModule } from "../reservations/reservation-map-cache.module";
 import { CompaniesController } from "./companies.controller";
 import { CompaniesService } from "./companies.service";
 import { EstablishmentsController } from "./establishments.controller";

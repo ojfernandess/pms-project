@@ -3,6 +3,7 @@ import { reservation_status, room_status } from "@prisma/client";
 import { AuthService, SessionUser } from "../auth/auth.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { ReservationMapCacheService } from "../reservations/reservation-map-cache.service";
 import { reservationPublicSelect } from "./company.select";
 
 export interface ReservationListQuery {

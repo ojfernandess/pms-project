@@ -433,7 +433,12 @@ export function createNestSupabase(): SupabaseClient<Database> {
           body: JSON.stringify(args ?? {}),
         });
         const body = await response.json().catch(() => ({ data: null, error: { message: `Erro ${response.status}` } }));
-        return { data: body.data ?? null, error: body.error ?? (response.ok ? null : { message: `Erro ${response.status}` }) };
+        const mapCache = response.headers.get("X-PMS-Map-Cache");
+        return {
+          data: body.data ?? null,
+          error: body.error ?? (response.ok ? null : { message: `Erro ${response.status}` }),
+          mapCache: mapCache === "hit" || mapCache === "miss" ? mapCache : undefined,
+        };
       } catch (error) {
         return { data: null, error: { message: error instanceof Error ? error.message : "Erro de conexão" } };
       }

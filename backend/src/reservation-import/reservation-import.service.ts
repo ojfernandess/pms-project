@@ -10,6 +10,7 @@ import { Job, Queue } from "bullmq";
 import { randomBytes, randomUUID } from "crypto";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { ReservationMapCacheService } from "../reservations/reservation-map-cache.service";
 import { SITE_SETTINGS_ID } from "../edge/robots.service";
 import { RESERVATION_IMPORT_QUEUE } from "../queues/queue.constants";
 import { RESERVATION_IMPORT_EXAMPLE } from "./reservation-import.example";

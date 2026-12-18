@@ -29,12 +29,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (this.corsPolicy) {
       applyCorsHeadersIfAllowed(request, response, this.corsPolicy, this.extraCorsOrigin);
     }
+    if (isClientDisconnected(exception, request)) {
+      if (!response.headersSent && !response.writableEnded) {
+        response.status(HttpStatus.BAD_REQUEST).end();
+      }
+      return;
+    }
+
     const payloadTooLarge = isPayloadTooLarge(exception);
-    const status = payloadTooLarge
-      ? HttpStatus.PAYLOAD_TOO_LARGE
-      : exception instanceof HttpException
-        ? exception.getStatus()
-        : HttpStatus.INTERNAL_SERVER_ERROR;
+    const status = resolveHttpStatus(exception, payloadTooLarge);
 
     const body = exception instanceof HttpException ? exception.getResponse() : null;
     let message: string | string[] =

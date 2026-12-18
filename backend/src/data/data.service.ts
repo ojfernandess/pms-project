@@ -4,6 +4,7 @@ import { SessionUser } from "../auth/auth.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { SchemaReadinessService } from "../prisma/schema-readiness.service";
 import { RealtimeGateway } from "../realtime/realtime.gateway";
+import { ReservationMapCacheService } from "../reservations/reservation-map-cache.service";
 import { Catalog, QueryRequest, columnTypeFromUdt, compileQuery, parseSelect } from "./query-compiler";
 
 const RPCS = new Set([
@@ -44,6 +45,7 @@ const RPCS = new Set([
   "insert_email_queue",
   "list_company_receivables_for_consolidation",
   "is_date_available_for_sale",
+  "list_reservations_for_map",
   "log_activity",
   "merge_duplicate_clients_into_primary",
   "process_no_shows",
@@ -70,7 +72,12 @@ const RPCS = new Set([
   "verify_web_checkin_guest_access",
 ]);
 
-type QueryResult = { data: unknown; error: { message: string; code?: string } | null; count: number | null };
+type QueryResult = {
+  data: unknown;
+  error: { message: string; code?: string } | null;
+  count: number | null;
+  meta?: { mapCache?: "hit" | "miss" };
+};
 
 class TxConcurrencyGate {
   private active = 0;
@@ -109,6 +116,7 @@ export class DataService {
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
     private readonly schemaReadiness: SchemaReadinessService,
+    private readonly mapCache: ReservationMapCacheService,
   ) {}
 
   async query(request: QueryRequest, user: SessionUser | null): Promise<QueryResult> {
@@ -143,6 +151,13 @@ export class DataService {
       if (request.action !== "select") {
         const event = request.action === "delete" ? "DELETE" : request.action === "update" ? "UPDATE" : "INSERT";
         for (const row of records) this.realtime.publish({ table: request.table, event, row });
+        void this.mapCache
+          .invalidateFromMutation(request.table, records)
+          .catch((err) =>
+            this.logger.warn(
+              `Map cache invalidation failed (${request.table}): ${err instanceof Error ? err.message : err}`,
+            ),
+          );
       }
       if (request.single) {
         if (records.length !== 1) return { data: null, error: { message: "JSON object requested, multiple (or no) rows returned", code: "PGRST116" }, count: rows.count };
@@ -173,6 +188,16 @@ export class DataService {
     ) {
       await this.schemaReadiness.ensureFinancialTitleSettlements();
     }
+
+    if (name === "list_reservations_for_map") {
+      const cacheArgs = (args ?? {}) as Record<string, unknown>;
+      const cached = await this.mapCache.getPage(cacheArgs);
+      if (cached.hit) {
+        this.mapCache.logStatsIfNeeded();
+        return { data: cached.data, error: null, count: null, meta: { mapCache: "hit" } };
+      }
+    }
+
     try {
       const data = await this.withRole(user, async (tx) => {
         const signatures = await tx.$queryRaw<{ args: string; retset: boolean; ret: string }[]>`
@@ -210,6 +235,13 @@ export class DataService {
         const rows = await tx.$queryRawUnsafe<{ data: unknown }[]>(`SELECT to_jsonb(${call}) AS data`, ...values);
         return rows[0]?.data ?? null;
       });
+
+      if (name === "list_reservations_for_map" && data != null) {
+        await this.mapCache.setPage((args ?? {}) as Record<string, unknown>, data);
+        this.mapCache.logStatsIfNeeded();
+        return { data, error: null, count: null, meta: { mapCache: "miss" } };
+      }
+
       return { data, error: null, count: null };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Erro na função";

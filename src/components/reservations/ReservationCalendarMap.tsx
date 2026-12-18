@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -6,7 +7,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { format, addDays, eachDayOfInterval, parseISO, startOfDay, isSameDay, differenceInDays, isAfter, isBefore } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { CalendarIcon, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, GripVertical, X, Lock, User, Users, CircleParking, Wrench, LogIn, LogOut, DollarSign, CalendarDays, Tag } from "lucide-react";
+import { CalendarIcon, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, GripVertical, X, Lock, User, Users, CircleParking, Wrench, LogIn, LogOut, DollarSign, CalendarDays, Tag, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useEstablishmentReservationRealtime } from "@/hooks/useEstablishmentReservationRealtime";
 import { refreshReservationQueries } from "@/lib/reservationQuerySync";
@@ -16,8 +17,13 @@ import { recordProcessedRefund } from "@/services/financial/refundService";
 import { useRateSystem } from "@/hooks/useRateSystem";
 import { supabase } from "@/integrations/supabase/client";
 import { getSelectedEstablishmentId } from "@/lib/establishmentUtils";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RESERVATION_MAP_SELECT } from "@/lib/reservationRelationSelect";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  RESERVATION_ROOM_CATEGORIES_LIST_EMBED_COLUMNS,
+  RESERVATION_ROOMS_EMBED_COLUMNS,
+} from "@/lib/reservationRelationSelect";
+import { fetchMapReservationsForRange } from "@/lib/reservationMapQuery";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useNavigate, useParams } from "react-router-dom";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import { logActivity, createMoveDescription, createSwapDescription } from "@/lib/activityLogger";
@@ -67,6 +73,17 @@ import {
   type MaintenanceTicketPeriodFields,
 } from "@/lib/maintenanceTicketPeriod";
 import { getMapPeriodBandPosition } from "@/lib/mapPeriodBandPosition";
+import {
+  buildReservationPositionMaps,
+  getCachedRoomReservationPosition,
+  MAP_GRID_ROW_CONTENT_VISIBILITY_STYLE,
+} from "@/lib/reservationMapVisibleIndex";
+import { maintenanceTicketOverlapsMapRange } from "@/lib/maintenanceTicketPeriod";
+import {
+  buildReservationMapVirtualRows,
+  MAP_VIRTUALIZE_MIN_ROWS,
+  type MapVirtualRow,
+} from "@/lib/reservationMapVirtualRows";
 
 /** Quarto interditado manualmente ou em manutenção ativa. */
 const isRoomUnavailableForBooking = (room: { is_blocked?: boolean | null; status?: string | null } | null | undefined) =>
@@ -405,6 +422,7 @@ export const ReservationCalendarMap = ({
   } | null>(null);
 
   const gridRef = useRef<HTMLDivElement>(null);
+  const mapScrollRef = useRef<HTMLDivElement>(null);
   const animationFrameRef = useRef<number | null>(null);
   const lastMousePositionRef = useRef<{ x: number; y: number } | null>(null);
   const mouseDownPositionRef = useRef<{ x: number; y: number } | null>(null);
@@ -480,8 +498,8 @@ export const ReservationCalendarMap = ({
       const { data: roomsData, error: roomsError } = await supabase
         .from("rooms")
         .select(`
-          *,
-          room_categories (*)
+          ${RESERVATION_ROOMS_EMBED_COLUMNS},
+          room_categories (${RESERVATION_ROOM_CATEGORIES_LIST_EMBED_COLUMNS})
         `)
         .eq("establishment_id", currentEstablishmentId)
         .order("room_number");
@@ -495,7 +513,7 @@ export const ReservationCalendarMap = ({
       const { data: categoriesData, error: categoriesError } = await supabase
         .from("room_categories")
         .select(`
-          *,
+          ${RESERVATION_ROOM_CATEGORIES_LIST_EMBED_COLUMNS},
           buildings (
             id,
             name
@@ -509,11 +527,6 @@ export const ReservationCalendarMap = ({
         throw categoriesError;
       }
 
-      console.log("📦 Quartos recebidos:", roomsData);
-      console.log("📦 Categorias recebidas:", categoriesData);
-      console.log("📊 Total de quartos:", roomsData?.length || 0);
-      console.log("📊 Total de categorias:", categoriesData?.length || 0);
-
       // Agrupar quartos por categoria
       const categoriesMap = new Map();
       (categoriesData || []).forEach((category: any) => {
@@ -522,24 +535,15 @@ export const ReservationCalendarMap = ({
           rooms: []
       });
     });
-    
-      console.log("🗺️ Mapa de categorias criado:", Array.from(categoriesMap.keys()));
 
       (roomsData || []).forEach((room: any) => {
-        // Filtrar quartos inativos se a coluna existir, caso contrário incluir todos
         if (room.is_active === false) {
-          console.log(`⏭️ Pulando quarto ${room.room_number} - inativo`);
           return;
         }
-        
+
         const categoryId = room.category_id;
-        console.log(`🏠 Quarto ${room.room_number} - category_id: ${categoryId}, existe no mapa: ${categoriesMap.has(categoryId)}`);
         if (categoryId && categoriesMap.has(categoryId)) {
           categoriesMap.get(categoryId).rooms.push(room);
-        } else if (categoryId) {
-          console.warn(`⚠️ Quarto ${room.room_number} tem category_id ${categoryId} que não existe nas categorias`);
-        } else {
-          console.warn(`⚠️ Quarto ${room.room_number} não tem category_id`);
         }
       });
 
@@ -554,11 +558,28 @@ export const ReservationCalendarMap = ({
       }))
         .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
 
-      console.log("✅ Categorias processadas:", categoriesWithRooms);
-      console.log("📊 Total de categorias:", categoriesWithRooms.length);
       return categoriesWithRooms;
     },
     enabled: !!establishmentId,
+    staleTime: 5 * 60_000,
+  });
+
+  const mapVirtualRows = useMemo(
+    () => buildReservationMapVirtualRows(categories, expandedCategories, expandedBuildings),
+    [categories, expandedCategories, expandedBuildings],
+  );
+
+  const mapVirtualizeActive =
+    mapVirtualRows.length >= MAP_VIRTUALIZE_MIN_ROWS &&
+    !draggedReservation &&
+    !isDragging &&
+    !resizingReservation;
+
+  const mapRowVirtualizer = useVirtualizer({
+    count: mapVirtualRows.length,
+    getScrollElement: () => (mapVirtualizeActive ? mapScrollRef.current : null),
+    estimateSize: (index) => mapVirtualRows[index]?.height ?? 40,
+    overscan: 12,
   });
 
   // Função para obter preço com regras dinâmicas aplicadas
@@ -645,75 +666,80 @@ export const ReservationCalendarMap = ({
     }
   }, [categories, expandedCategories.size]);
 
-  // Buscar reservas com atualização automática em tempo real
-  const { data: reservations = [] } = useQuery({
-    queryKey: ["reservations", establishmentId, visibleDates[0]?.toISOString(), visibleDates[visibleDates.length - 1]?.toISOString()],
-    queryFn: async () => {
-      if (visibleDates.length === 0) return [];
-      
+  const mapPeriodKey = useMemo(() => {
+    if (visibleDates.length === 0) return null;
+    return {
+      start: format(visibleDates[0], "yyyy-MM-dd"),
+      end: format(visibleDates[visibleDates.length - 1], "yyyy-MM-dd"),
+    };
+  }, [visibleDates]);
+
+  const {
+    data: reservations = [],
+    isPending: reservationsPending,
+    isFetching: reservationsFetching,
+    isError: reservationsError,
+    error: reservationsFetchError,
+    isSuccess: reservationsSuccess,
+    refetch: refetchMapReservations,
+  } = useQuery({
+    queryKey: ["reservations", establishmentId, mapPeriodKey?.start, mapPeriodKey?.end],
+    queryFn: async ({ signal }) => {
+      if (!mapPeriodKey) return [];
+
       const currentEstablishmentId = establishmentId || getSelectedEstablishmentId();
       if (!currentEstablishmentId) {
         console.warn("⚠️ Establishment ID não encontrado para buscar reservas");
         return [];
       }
-      
-      const start = format(visibleDates[0], "yyyy-MM-dd");
-      const end = format(visibleDates[visibleDates.length - 1], "yyyy-MM-dd");
 
-      const PAGE_SIZE = 2000;
-      const allRows: any[] = [];
-      let rangeFrom = 0;
-      let hasMore = true;
-      while (hasMore) {
-        const { data, error } = await supabase
-          .from("reservations")
-          .select(RESERVATION_MAP_SELECT)
-          .eq("establishment_id", currentEstablishmentId)
-          // Buscar reservas que se sobrepõem ao período visível:
-          // - checkout_date >= start (a reserva termina no início do período ou depois - ainda está ativa)
-          // - E checkin_date <= end (a reserva começa antes ou durante o período visível)
-          .or(`and(checkout_date.gte.${start},checkin_date.lte.${end})`)
-          .neq("status", "cancelled")
-          .order("checkin_date", { ascending: true })
-          .range(rangeFrom, rangeFrom + PAGE_SIZE - 1);
-
-        if (error) throw error;
-        const chunk = data || [];
-        allRows.push(...chunk);
-        hasMore = chunk.length >= PAGE_SIZE;
-        rangeFrom += PAGE_SIZE;
-      }
-      return allRows;
+      return fetchMapReservationsForRange(
+        currentEstablishmentId,
+        mapPeriodKey.start,
+        mapPeriodKey.end,
+        signal,
+      );
     },
-    enabled: visibleDates.length > 0 && !!establishmentId,
-    // Atualização automática a cada 10 segundos para refletir mudanças em tempo real
-    // (pagamentos, check-ins, check-outs realizados em outras abas/janelas)
-    refetchInterval: 10000, // 10 segundos
-    // Refetch quando a janela recebe foco novamente
+    enabled: !!mapPeriodKey && !!establishmentId,
+    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
+    refetchInterval: () => (typeof document !== "undefined" && document.hidden ? false : 30_000),
     refetchOnWindowFocus: true,
-    // Refetch quando reconecta à rede
     refetchOnReconnect: true,
   });
 
+  const mapShowsLoadingState =
+    reservationsPending || (reservationsFetching && reservations.length === 0);
+  const mapShowsPartialRefresh = reservationsFetching && reservations.length > 0;
+
   const { data: maintenanceTickets = [] } = useQuery({
-    queryKey: [
-      "maintenance_tickets_map",
-      establishmentId,
-      visibleDates[0]?.toISOString(),
-      visibleDates[visibleDates.length - 1]?.toISOString(),
-    ],
+    queryKey: ["maintenance_tickets_map", establishmentId, mapPeriodKey?.start, mapPeriodKey?.end],
     queryFn: async () => {
       const currentEstablishmentId = establishmentId || getSelectedEstablishmentId();
       if (!currentEstablishmentId) return [];
-      const { data, error } = await supabase
+      const rangeStart = mapPeriodKey?.start;
+      const rangeEnd = mapPeriodKey?.end;
+
+      let query = supabase
         .from("maintenance_tickets")
         .select(
           "id, room_id, reservation_id, status, blocks_entire_room, maintenance_start_date, maintenance_end_date, opened_at, completed_at, guest_account_id, title, description",
         )
         .eq("establishment_id", currentEstablishmentId)
         .in("status", ["open", "in_progress"]);
+
+      if (rangeStart && rangeEnd) {
+        query = query.or(
+          `and(maintenance_start_date.lte.${rangeEnd},maintenance_end_date.gte.${rangeStart}),and(maintenance_start_date.lte.${rangeEnd},maintenance_end_date.is.null)`,
+        );
+      }
+
+      const { data, error } = await query;
       if (error) throw error;
-      return (data || []) as MaintenanceTicketPeriodFields[];
+      const rows = (data || []) as MaintenanceTicketPeriodFields[];
+      if (!rangeStart || !rangeEnd) return rows;
+      return rows.filter((t) => maintenanceTicketOverlapsMapRange(t, rangeStart, rangeEnd));
     },
     enabled: !!establishmentId && visibleDates.length > 0,
     refetchInterval: 15000,
@@ -1069,6 +1095,33 @@ export const ReservationCalendarMap = ({
       return { startIndex: -1, duration: 0, isVisible: false };
     }
   }, [visibleDates, normalizeDate, isValidReservation]);
+
+  const { positionsByRoom: reservationPositionsByRoom, visibleByRoom: visibleReservationsByRoom } =
+    useMemo(
+      () => buildReservationPositionMaps(reservationsByRoom, getReservationPosition),
+      [reservationsByRoom, getReservationPosition],
+    );
+
+  const getRoomReservationPosition = useCallback(
+    (reservation: any, roomReservations: any[], roomId: string) =>
+      getCachedRoomReservationPosition(
+        reservationPositionsByRoom,
+        roomId,
+        reservation.id,
+        () => getReservationPosition(reservation, roomReservations),
+      ),
+    [reservationPositionsByRoom, getReservationPosition],
+  );
+
+  const mapSkeletonRowCount = useMemo(() => {
+    let count = Math.min(categories.length, 6);
+    for (const category of categories) {
+      if (expandedCategories.has(category.id)) {
+        count += Math.min((category.rooms?.length as number) || 0, 12);
+      }
+    }
+    return Math.min(count, 24);
+  }, [categories, expandedCategories]);
 
   // Handlers para criar reserva (drag)
   const handleMouseDown = (date: Date, categoryId?: string, roomId?: string) => {
@@ -3141,6 +3194,47 @@ export const ReservationCalendarMap = ({
 
   return (
     <div className="space-y-3 sm:space-y-3.5">
+      {reservationsError && (
+        <Alert variant="destructive">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Não foi possível carregar as reservas deste período.
+              {reservationsFetchError instanceof Error ? ` ${reservationsFetchError.message}` : ""}
+            </span>
+            <Button type="button" size="sm" variant="outline" onClick={() => void refetchMapReservations()}>
+              Tentar novamente
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {mapShowsLoadingState && !reservationsError && (
+        <Alert>
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <AlertDescription>Carregando reservas do período selecionado…</AlertDescription>
+        </Alert>
+      )}
+
+      {mapShowsPartialRefresh && !reservationsError && (
+        <div className="flex items-center gap-2 text-xs text-muted-foreground px-1">
+          <Loader2 className="h-3.5 w-3.5 animate-spin flex-shrink-0" />
+          <span>Atualizando reservas do período…</span>
+        </div>
+      )}
+
+      {reservationsSuccess &&
+        !reservationsFetching &&
+        !reservationsError &&
+        reservations.length === 0 &&
+        mapPeriodKey && (
+          <Alert>
+            <AlertDescription>
+              Nenhuma reserva encontrada para o período selecionado ({mapPeriodKey.start} a{" "}
+              {mapPeriodKey.end}).
+            </AlertDescription>
+          </Alert>
+        )}
+
       {/* Legenda + Controles */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-200/80 bg-white px-3 py-2 shadow-sm">
@@ -3327,10 +3421,36 @@ export const ReservationCalendarMap = ({
           </div>
 
           {/* Linhas de categorias e quartos */}
-          <div ref={gridRef}>
+          <div className="relative">
+            {mapShowsLoadingState && (
+              <div
+                className="absolute inset-0 z-10 pointer-events-none bg-white/50 backdrop-blur-[1px]"
+                aria-hidden
+              >
+                <div className="space-y-0 border-t border-slate-100">
+                  {Array.from({ length: mapSkeletonRowCount }).map((_, i) => (
+                    <div
+                      key={`map-skel-${i}`}
+                      className="flex border-b border-slate-100"
+                      style={{ minHeight: i < 3 ? 40 : 36 }}
+                    >
+                      <div className="w-32 sm:w-48 md:w-56 flex-shrink-0 px-3 py-2 border-r border-slate-100">
+                        <div className="h-3 rounded bg-slate-200/80 animate-pulse w-2/3" />
+                      </div>
+                      <div className="flex-1 flex gap-px p-1">
+                        {visibleDates.slice(0, Math.min(visibleDates.length, 12)).map((d) => (
+                          <div
+                            key={d.toISOString()}
+                            className="flex-1 min-w-[28px] h-8 rounded bg-slate-100/90 animate-pulse"
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {(() => {
-              console.log("🎨 Renderizando categorias:", categories.length, categories.map((c: any) => ({ id: c.id, name: c.name, rooms: c.rooms?.length || 0 })));
-              
               // Agrupar categorias por prédio
               const categoriesByBuilding = new Map<string | null, any[]>();
               const buildingInfoMap = new Map<string, any>();
@@ -3389,15 +3509,16 @@ export const ReservationCalendarMap = ({
                 </div>
               );
 
-              // Função para renderizar uma categoria
-              const renderCategory = (category: any) => {
-                const isExpanded = expandedCategories.has(category.id);
+              const categoryById = new Map(categories.map((c: any) => [c.id, c]));
+
+              const renderCategoryHeaderRow = (category: any) => {
                 const rooms = category.rooms || [];
 
                 return (
-                <div key={category.id}>
-                  {/* Linha da categoria */}
-                  <div className="flex border-b border-slate-200/80 bg-slate-50/90 hover:bg-slate-100/80 transition-colors duration-150 overflow-visible" style={{ minHeight: '40px', width: '100%' }}>
+                  <div
+                    className="flex border-b border-slate-200/80 bg-slate-50/90 hover:bg-slate-100/80 transition-colors duration-150 overflow-visible"
+                    style={{ minHeight: "40px", width: "100%", ...MAP_GRID_ROW_CONTENT_VISIBILITY_STYLE }}
+                  >
                     <div className="w-32 sm:w-48 md:w-56 flex-shrink-0 px-2 py-1.5 border-r border-slate-200 bg-slate-50/90 flex items-center gap-1.5 sm:gap-2">
                       <button
                         onClick={() => toggleCategory(category.id)}
@@ -3566,14 +3687,12 @@ export const ReservationCalendarMap = ({
                       })}
                     </div>
                   </div>
+                );
+              };
 
-                  {/* Linhas dos quartos */}
-                  {isExpanded && rooms.map((room: any) => {
+              const renderRoomRow = (category: any, room: any) => {
                     const roomReservations = reservationsByRoom[room.id] || [];
-                    const visibleReservations = roomReservations.filter((r: any) => {
-                      const pos = getReservationPosition(r, roomReservations);
-                      return pos.isVisible;
-                    });
+                    const visibleReservations = (visibleReservationsByRoom[room.id] || []) as any[];
 
                     const isMaintenance = isRoomInMaintenanceCb(room);
                     const hasPartialMaintenance = maintenanceTickets.some(
@@ -3595,7 +3714,9 @@ export const ReservationCalendarMap = ({
                           : hasPartialMaintenance
                           ? "bg-white hover:bg-slate-50/60"
                           : "bg-white hover:bg-slate-50/60"
-                      )} style={{ minHeight: "40px" }}>
+                      )}
+                      style={{ minHeight: "40px", ...MAP_GRID_ROW_CONTENT_VISIBILITY_STYLE }}
+                    >
                         <div className={cn(
                           "w-32 sm:w-48 md:w-56 flex-shrink-0 px-2 py-1.5 pl-4 sm:pl-7 border-r border-slate-100 text-[10px] sm:text-xs flex items-center gap-1.5 sm:gap-2",
                           isInterdicted
@@ -3860,7 +3981,11 @@ export const ReservationCalendarMap = ({
 
                           {/* Reservas */}
                           {visibleReservations.map((reservation: any) => {
-                              const pos = getReservationPosition(reservation, roomReservations);
+                            const pos = getRoomReservationPosition(
+                              reservation,
+                              roomReservations,
+                              String(room.id),
+                            );
                             if (!pos.isVisible) return null;
 
                             // AJUSTE: Calcular offset de posição se esta reserva começa no dia de checkout de outra
@@ -3880,7 +4005,11 @@ export const ReservationCalendarMap = ({
                               
                               if (reservationWithCheckoutOnThisCheckin) {
                                 // Calcular posição da outra reserva para obter sua extensão visual
-                                const otherPos = getReservationPosition(reservationWithCheckoutOnThisCheckin, roomReservations);
+                                const otherPos = getRoomReservationPosition(
+                                  reservationWithCheckoutOnThisCheckin,
+                                  roomReservations,
+                                  String(room.id),
+                                );
                                 if (otherPos.isVisible && otherPos.visualExtension > 0) {
                                   // Ajustar o left desta reserva para começar após a extensão visual da outra
                                   // A extensão visual é uma fração de dia, então convertemos para porcentagem
@@ -4184,9 +4313,94 @@ export const ReservationCalendarMap = ({
                         </div>
                       </div>
                     );
-                  })}
+              };
+
+              const renderCategory = (category: any) => {
+                const isExpanded = expandedCategories.has(category.id);
+                const rooms = category.rooms || [];
+                return (
+                  <div key={category.id}>
+                    {renderCategoryHeaderRow(category)}
+                    {isExpanded && rooms.map((room: any) => renderRoomRow(category, room))}
+                  </div>
+                );
+              };
+
+              const renderBuildingHeaderRow = (buildingId: string, buildingName: string, totalRoomsInBuilding: number) => (
+                <div
+                  key={`building-${buildingId}`}
+                  className="flex border-b border-slate-200 bg-slate-700 hover:bg-slate-800 transition-colors duration-150 overflow-visible"
+                  style={{ minHeight: "32px", width: "100%" }}
+                >
+                  <div className="w-32 sm:w-48 md:w-56 flex-shrink-0 px-2 py-1 border-r border-slate-600 bg-slate-700 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleBuilding(buildingId)}
+                      className="p-0.5 hover:bg-white/10 rounded transition-colors duration-150 flex-shrink-0 touch-manipulation"
+                      aria-label={expandedBuildings.has(buildingId) ? "Recolher prédio" : "Expandir prédio"}
+                    >
+                      {expandedBuildings.has(buildingId) ? (
+                        <ChevronDown className="h-3 w-3 text-slate-200" />
+                      ) : (
+                        <ChevronRight className="h-3 w-3 text-slate-200" />
+                      )}
+                    </button>
+                    <span className="font-semibold text-[10px] sm:text-[11px] uppercase text-slate-100 tracking-wide truncate">
+                      {buildingName}
+                    </span>
+                    <span className="text-[9px] text-slate-300 font-medium bg-white/10 px-1.5 py-0.5 rounded flex-shrink-0">
+                      {totalRoomsInBuilding}
+                    </span>
+                  </div>
+                  <div
+                    className="flex-1 overflow-visible"
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: `repeat(${visibleDates.length}, 1fr)`,
+                      width: "100%",
+                      minWidth: `${visibleDates.length * (viewDays <= 14 ? 90 : viewDays <= 30 ? 70 : viewDays <= 60 ? 50 : 40)}px`,
+                    }}
+                  >
+                    {visibleDates.map((date) => (
+                      <div
+                        key={date.toISOString()}
+                        className="border-r border-slate-600/40 last:border-r-0 bg-slate-700/80"
+                        style={{
+                          minWidth: viewDays <= 14 ? "90px" : viewDays <= 30 ? "70px" : viewDays <= 60 ? "50px" : "40px",
+                          minHeight: "32px",
+                        }}
+                      />
+                    ))}
+                  </div>
                 </div>
               );
+
+              const renderMapVirtualRow = (row: MapVirtualRow) => {
+                switch (row.kind) {
+                  case "parking_header":
+                    return renderParkingSectionHeader(row.title, row.key);
+                  case "building_header": {
+                    const buildingCategories = categoriesByBuilding.get(row.buildingId) || [];
+                    const buildingInfo = buildingInfoMap.get(row.buildingId);
+                    const buildingName = buildingInfo?.name || `Prédio ${row.buildingId.substring(0, 8)}`;
+                    const totalRoomsInBuilding = buildingCategories.reduce(
+                      (sum, cat: any) => sum + (cat.rooms?.length || 0),
+                      0,
+                    );
+                    return renderBuildingHeaderRow(row.buildingId, buildingName, totalRoomsInBuilding);
+                  }
+                  case "category": {
+                    const category = categoryById.get(row.categoryId);
+                    return category ? renderCategoryHeaderRow(category) : null;
+                  }
+                  case "room": {
+                    const category = categoryById.get(row.categoryId);
+                    const room = category?.rooms?.find((r: any) => r.id === row.roomId);
+                    return category && room ? renderRoomRow(category, room) : null;
+                  }
+                  default:
+                    return null;
+                }
               };
               
               const categoriesWithoutBuilding = categoriesByBuilding.get(null) || [];
@@ -4275,35 +4489,43 @@ export const ReservationCalendarMap = ({
                   );
                 });
               
-              return result;
-            })()}
-          </div>
-        </div>
-      </Card>
+              if (mapVirtualizeActive) {
+                return (
+                  <div
+                    ref={mapScrollRef}
+                    className="max-h-[min(calc(100vh-14rem),75vh)] overflow-y-auto overflow-x-visible border-t border-slate-100"
+                  >
+                    <div
+                      ref={gridRef}
+                      style={{
+                        height: `${mapRowVirtualizer.getTotalSize()}px`,
+                        width: "100%",
+                        position: "relative",
+                      }}
+                    >
+                      {mapRowVirtualizer.getVirtualItems().map((virtualRow) => {
+                        const planRow = mapVirtualRows[virtualRow.index];
+                        return (
+                          <div
+                            key={planRow.key}
+                            style={{
+                              position: "absolute",
+                              top: 0,
+                              left: 0,
+                              width: "100%",
+                              transform: `translateY(${virtualRow.start}px)`,
+                            }}
+                          >
+                            {renderMapVirtualRow(planRow)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              }
 
-      {/* Dialog de criação rápida */}
-      {quickDialogData &&
-        (() => {
-          const quickCategory = categories.find((c: { id?: string }) => c.id === quickDialogData.category_id);
-          const isParking = quickCategory?.category_kind === "parking";
-          if (isParking) {
-            return (
-              <ParkingQuickReservationDialog
-                open={quickDialogOpen}
-                onOpenChange={(open) => {
-                  if (!open) {
-                    suppressQuickDialogUntilRef.current = Date.now() + 250;
-                  }
-                  setQuickDialogOpen(open);
-                  if (!open) setQuickDialogData(null);
-                }}
-                initialData={quickDialogData}
-                onComplete={() => {
-                  queryClient.invalidateQueries({ queryKey: ["reservations"] });
-                  queryClient.invalidateQueries({ queryKey: ["occupancy_map_rooms"] });
-                }}
-              />
-            );
+              return <div ref={gridRef}>{result}</div>;
           }
           return (
             <QuickReservationDialog
