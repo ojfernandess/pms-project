@@ -23,6 +23,11 @@ import {
   RESERVATION_ROOMS_EMBED_COLUMNS,
 } from "@/lib/reservationRelationSelect";
 import { fetchMapReservationsForRange } from "@/lib/reservationMapQuery";
+import {
+  readReservationMapViewport,
+  writeReservationMapViewport,
+  reservationMapCalendarYearBounds,
+} from "@/lib/reservationMapViewport";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useNavigate, useParams } from "react-router-dom";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
@@ -288,8 +293,35 @@ export const ReservationCalendarMap = ({
   const { settings: hotelSettings } = useHotelSettings(establishmentId || undefined);
   useEstablishmentReservationRealtime(establishmentId);
   const isHoverPreviewEnabled = (hotelSettings as any)?.map_reservation_hover_preview !== false;
-  const [startDate, setStartDate] = useState(startOfDay(new Date()));
+  const mapCalendarYearBounds = useMemo(() => reservationMapCalendarYearBounds(), []);
+  const [startDate, setStartDate] = useState(() => startOfDay(new Date()));
   const [viewDays, setViewDays] = useState(30);
+  const [mapDatePickerMonth, setMapDatePickerMonth] = useState(() => startOfDay(new Date()));
+  const skipMapViewportWriteRef = useRef(true);
+
+  useEffect(() => {
+    if (!establishmentId) return;
+    skipMapViewportWriteRef.current = true;
+    const saved = readReservationMapViewport(establishmentId);
+    if (saved) {
+      setStartDate(saved.startDate);
+      setViewDays(saved.viewDays);
+      setMapDatePickerMonth(saved.startDate);
+    }
+  }, [establishmentId]);
+
+  useEffect(() => {
+    if (!establishmentId) return;
+    if (skipMapViewportWriteRef.current) {
+      skipMapViewportWriteRef.current = false;
+      return;
+    }
+    writeReservationMapViewport(establishmentId, { startDate, viewDays });
+  }, [establishmentId, startDate, viewDays]);
+
+  useEffect(() => {
+    setMapDatePickerMonth(startDate);
+  }, [startDate]);
 
   // Período visível para pré-carregar rate_calendar (alinhado ao mapa de tarifas e Grid ARI)
   const rateCalendarDateRange = useMemo(() => ({
@@ -3289,7 +3321,11 @@ export const ReservationCalendarMap = ({
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-2.5">
-          <Popover>
+          <Popover
+            onOpenChange={(open) => {
+              if (open) setMapDatePickerMonth(startDate);
+            }}
+          >
             <PopoverTrigger asChild>
               <Button
                 variant="outline"
@@ -3305,8 +3341,14 @@ export const ReservationCalendarMap = ({
               <Calendar
                 mode="single"
                 selected={startDate}
+                month={mapDatePickerMonth}
+                onMonthChange={setMapDatePickerMonth}
                 onSelect={(date) => date && setStartDate(startOfDay(date))}
                 initialFocus
+                captionLayout="dropdown-buttons"
+                fromYear={mapCalendarYearBounds.fromYear}
+                toYear={mapCalendarYearBounds.toYear}
+                locale={ptBR}
               />
             </PopoverContent>
           </Popover>
