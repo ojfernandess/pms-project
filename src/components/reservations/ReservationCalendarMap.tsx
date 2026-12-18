@@ -659,25 +659,37 @@ export const ReservationCalendarMap = ({
       const start = format(visibleDates[0], "yyyy-MM-dd");
       const end = format(visibleDates[visibleDates.length - 1], "yyyy-MM-dd");
 
-      const { data, error } = await supabase
-        .from("reservations")
-        .select(`
+      const reservationSelect = `
           *,
           room_categories(*),
           web_checkin(status, completed_at),
           reservation_service_fees(amount, quantity),
           pricing_plans (*)
-        `)
-        .eq("establishment_id", currentEstablishmentId)
-        // Buscar reservas que se sobrepõem ao período visível:
-        // - checkout_date >= start (a reserva termina no início do período ou depois - ainda está ativa)
-        // - E checkin_date <= end (a reserva começa antes ou durante o período visível)
-        // Isso garante que reservas que começaram no passado mas ainda estão ativas apareçam
-        .or(`and(checkout_date.gte.${start},checkin_date.lte.${end})`)
-        .neq("status", "cancelled");
+        `;
+      const PAGE_SIZE = 1000;
+      const allRows: any[] = [];
+      let rangeFrom = 0;
+      let hasMore = true;
+      while (hasMore) {
+        const { data, error } = await supabase
+          .from("reservations")
+          .select(reservationSelect)
+          .eq("establishment_id", currentEstablishmentId)
+          // Buscar reservas que se sobrepõem ao período visível:
+          // - checkout_date >= start (a reserva termina no início do período ou depois - ainda está ativa)
+          // - E checkin_date <= end (a reserva começa antes ou durante o período visível)
+          .or(`and(checkout_date.gte.${start},checkin_date.lte.${end})`)
+          .neq("status", "cancelled")
+          .order("checkin_date", { ascending: true })
+          .range(rangeFrom, rangeFrom + PAGE_SIZE - 1);
 
-      if (error) throw error;
-      return data || [];
+        if (error) throw error;
+        const chunk = data || [];
+        allRows.push(...chunk);
+        hasMore = chunk.length >= PAGE_SIZE;
+        rangeFrom += PAGE_SIZE;
+      }
+      return allRows;
     },
     enabled: visibleDates.length > 0 && !!establishmentId,
     // Atualização automática a cada 10 segundos para refletir mudanças em tempo real

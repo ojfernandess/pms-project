@@ -69,6 +69,8 @@ export function ReservationImportExportPanel({ embedded = false }: ReservationIm
         clearPendingReservationImportJob();
         await queryClient.invalidateQueries({ queryKey: ["reservations"] });
         await queryClient.invalidateQueries({ queryKey: ["occupancy_map_rooms"] });
+        await queryClient.refetchQueries({ queryKey: ["reservations"] });
+        await queryClient.refetchQueries({ queryKey: ["occupancy_map_rooms"] });
         const skipped = next.skipped_count ?? 0;
         toast.success(
           `Importação concluída: ${next.created_count} criadas, ${next.updated_count} atualizadas` +
