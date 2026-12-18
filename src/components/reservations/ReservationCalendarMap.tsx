@@ -4432,19 +4432,13 @@ export const ReservationCalendarMap = ({
               noBuildingSplit.lodging.forEach((category: any) => {
                 result.push(renderCategory(category));
               });
-              if (noBuildingSplit.parking.length > 0) {
-                result.push(
-                  renderParkingSectionHeader("Estacionamento — estabelecimento", "parking-section-est"),
-                );
-                noBuildingSplit.parking.forEach((category: any) => {
-                  result.push(renderCategory(category));
-                });
-              }
-              
-              // Renderizar prédios com suas categorias
-              Array.from(categoriesByBuilding.entries())
-                .filter(([buildingId]) => buildingId !== null)
-                .forEach(([buildingId, buildingCategories]) => {
+
+              const buildingCategoryEntries = Array.from(categoriesByBuilding.entries()).filter(
+                ([buildingId]) => buildingId !== null,
+              );
+
+              // Prédios (hospedagem + estacionamento do prédio); estacionamento do estabelecimento fica por último
+              buildingCategoryEntries.forEach(([buildingId, buildingCategories]) => {
                   const buildingInfo = buildingInfoMap.get(buildingId);
                   const buildingName = buildingInfo?.name || `Prédio ${buildingId.substring(0, 8)}`;
                   const isBuildingExpanded = expandedBuildings.has(buildingId);
@@ -4512,6 +4506,15 @@ export const ReservationCalendarMap = ({
                     </div>
                   );
                 });
+
+              if (noBuildingSplit.parking.length > 0) {
+                result.push(
+                  renderParkingSectionHeader("Estacionamento — estabelecimento", "parking-section-est"),
+                );
+                noBuildingSplit.parking.forEach((category: any) => {
+                  result.push(renderCategory(category));
+                });
+              }
               
               if (mapVirtualizeActive) {
                 return (
