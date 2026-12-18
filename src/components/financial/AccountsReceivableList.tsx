@@ -46,6 +46,10 @@ import { titleOpenBalance } from "@/lib/financial/financialTitleStatus";
 import { receivableCategoryLabel, resolveReceivableDebtorLabel, RECEIVABLE_CATEGORIES } from "@/lib/financial/receivableCategories";
 import { AccountsReceivableDialog } from "./AccountsReceivableDialog";
 import { ReceivableBatchPaymentDialog } from "./ReceivableBatchPaymentDialog";
+import {
+  EstablishmentBankAccountSelect,
+  resolveBankAccountIdForSettlement,
+} from "./EstablishmentBankAccountSelect";
 import { EXPECTED_PAYMENT_METHODS } from "@/lib/financial/receivableCategories";
 import type { AccountsReceivable } from "@/services/financial/accountsReceivableService";
 import { listReceivableSettlements } from "@/services/financial/financialSettlementsService";
@@ -128,6 +132,7 @@ export const AccountsReceivableList = () => {
   const [paymentAmount, setPaymentAmount] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("pix");
   const [paymentReference, setPaymentReference] = useState("");
+  const [paymentBankAccount, setPaymentBankAccount] = useState("_none");
   const [viewDetailsOpen, setViewDetailsOpen] = useState(false);
   const [receivableForView, setReceivableForView] = useState<AccountsReceivable | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
@@ -439,6 +444,7 @@ export const AccountsReceivableList = () => {
         amount,
         paymentMethod,
         reference: paymentReference || undefined,
+        bankAccountId: resolveBankAccountIdForSettlement(paymentBankAccount),
       },
       {
         onSuccess: () => {
@@ -788,6 +794,10 @@ export const AccountsReceivableList = () => {
                 <Input value={paymentReference} onChange={(e) => setPaymentReference(e.target.value)} placeholder="Opcional" />
               </div>
             </div>
+            <EstablishmentBankAccountSelect
+              value={paymentBankAccount}
+              onValueChange={setPaymentBankAccount}
+            />
           </div>
           <DialogFooter>
             <Button

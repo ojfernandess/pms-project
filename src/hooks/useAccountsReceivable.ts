@@ -70,16 +70,19 @@ export const useAccountsReceivable = (filters?: {
       paymentDate,
       paymentMethod,
       reference,
+      bankAccountId,
     }: {
       receivableId: string;
       amount: number;
       paymentDate?: string;
       paymentMethod?: string;
       reference?: string;
+      bankAccountId?: string;
     }) => {
       const result = await payAccountsReceivable(receivableId, amount, paymentDate, {
         paymentMethod,
         reference,
+        bankAccountId,
       });
       if (!result.success) {
         throw new Error(result.error || "Erro ao registrar pagamento");
@@ -117,6 +120,7 @@ export const useAccountsReceivable = (filters?: {
       paymentMethod?: string;
       reference?: string;
       notes?: string;
+      bankAccountId?: string;
     }) => {
       if (!establishmentId) throw new Error("Estabelecimento não selecionado");
       const effectiveDate = args.effectiveDate || new Date().toISOString().split("T")[0];

@@ -24,11 +24,17 @@ import {
 } from "@/components/ui/select";
 import { useBankReconciliation } from "@/hooks/useBankReconciliation";
 import { formatCurrency } from "@/lib/financialUtils";
-import { Loader2, Upload, RefreshCw, Building2, CheckCircle2, XCircle, AlertCircle } from "lucide-react";
+import { Loader2, Upload, RefreshCw, Building2, CheckCircle2, XCircle, AlertCircle, Settings2, ArrowLeftRight } from "lucide-react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { BankAccountDialog } from "./BankAccountDialog";
 import { ImportTransactionsDialog } from "./ImportTransactionsDialog";
+import { BankAccountStatementPanel } from "./BankAccountStatementPanel";
+import { BankAccountSharingDialog } from "./BankAccountSharingDialog";
+import { BankAccountTransferDialog } from "./BankAccountTransferDialog";
+import { FinancialIntercompanyPanel } from "./FinancialIntercompanyPanel";
+import { ReconciliationManualMatchDialog } from "./ReconciliationManualMatchDialog";
+import type { BankReconciliation } from "@/services/financial/bankReconciliationService";
 
 const statusLabels: Record<string, string> = {
   pending: "Pendente",
@@ -51,6 +57,9 @@ export const BankReconciliationDashboard = () => {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [sharingDialogOpen, setSharingDialogOpen] = useState(false);
+  const [transferDialogOpen, setTransferDialogOpen] = useState(false);
+  const [manualMatchTx, setManualMatchTx] = useState<BankReconciliation | null>(null);
 
   const filters = {
     bankAccountId: selectedBankAccount !== "all" ? selectedBankAccount : undefined,
@@ -64,6 +73,8 @@ export const BankReconciliationDashboard = () => {
     isLoading,
     matchTransactions,
     isMatching,
+    matchSettlementManual,
+    isMatchingSettlementManual,
   } = useBankReconciliation(filters);
 
   const handleAutoMatch = () => {
@@ -216,9 +227,34 @@ export const BankReconciliationDashboard = () => {
               <Building2 className="h-4 w-4 mr-2" />
               Nova Conta
             </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={selectedBankAccount === "all"}
+              onClick={() => setSharingDialogOpen(true)}
+            >
+              <Settings2 className="h-4 w-4 mr-2" />
+              Compartilhamento
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setTransferDialogOpen(true)}>
+              <ArrowLeftRight className="h-4 w-4 mr-2" />
+              Transferência
+            </Button>
           </div>
         </div>
       </Card>
+
+      <FinancialIntercompanyPanel />
+
+      {selectedBankAccount !== "all" && (
+        <Card className="p-4 space-y-3">
+          <h3 className="text-lg font-semibold">Extrato consolidado (PMS)</h3>
+          <p className="text-sm text-muted-foreground">
+            Movimentações registradas nas quitações com conta bancária informada — origem da receita por estabelecimento.
+          </p>
+          <BankAccountStatementPanel bankAccountId={selectedBankAccount} />
+        </Card>
+      )}
 
       {/* Tabela de Transações */}
       <Card>
@@ -239,6 +275,7 @@ export const BankReconciliationDashboard = () => {
                 <TableHead>Valor</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Origem</TableHead>
+                <TableHead className="w-[120px]">Ações</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -266,6 +303,26 @@ export const BankReconciliationDashboard = () => {
                     {transaction.import_source && (
                       <Badge variant="outline">{transaction.import_source.toUpperCase()}</Badge>
                     )}
+                    {transaction.matched_financial_settlement_id && (
+                      <Badge variant="secondary" className="ml-1">
+                        Quitação
+                      </Badge>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {(transaction.reconciliation_status === "pending" ||
+                      transaction.reconciliation_status === "divergent") &&
+                      !transaction.matched_financial_settlement_id &&
+                      transaction.bank_account_id && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setManualMatchTx(transaction)}
+                      >
+                        Vincular
+                      </Button>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
@@ -283,6 +340,31 @@ export const BankReconciliationDashboard = () => {
         open={importDialogOpen}
         onOpenChange={setImportDialogOpen}
         bankAccounts={bankAccounts}
+      />
+      <BankAccountSharingDialog
+        bankAccountId={selectedBankAccount !== "all" ? selectedBankAccount : null}
+        open={sharingDialogOpen}
+        onOpenChange={setSharingDialogOpen}
+      />
+      <BankAccountTransferDialog
+        open={transferDialogOpen}
+        onOpenChange={setTransferDialogOpen}
+        defaultFromAccountId={selectedBankAccount !== "all" ? selectedBankAccount : undefined}
+      />
+      <ReconciliationManualMatchDialog
+        transaction={manualMatchTx}
+        open={!!manualMatchTx}
+        onOpenChange={(open) => !open && setManualMatchTx(null)}
+        isMatching={isMatchingSettlementManual}
+        onMatch={(settlementId) => {
+          if (!manualMatchTx) return;
+          matchSettlementManual(
+            { transactionId: manualMatchTx.id, settlementId },
+            {
+              onSuccess: () => setManualMatchTx(null),
+            },
+          );
+        }}
       />
     </div>
   );

@@ -478,6 +478,7 @@ export async function payAccountsReceivableBatch(
     reference?: string;
     notes?: string;
     idempotencyKey?: string;
+    bankAccountId?: string;
   },
 ): Promise<{ success: boolean; batchId?: string; error?: string }> {
   if (!items.length) return { success: false, error: "Nenhum título selecionado" };
@@ -489,6 +490,7 @@ export async function payAccountsReceivableBatch(
     reference: options?.reference,
     notes: options?.notes,
     idempotencyKey: options?.idempotencyKey,
+    bankAccountId: options?.bankAccountId,
   });
 }
 
@@ -521,6 +523,7 @@ export async function payAccountsReceivable(
     reference?: string;
     idempotencyKey?: string;
     notes?: string;
+    bankAccountId?: string;
   },
 ): Promise<{ success: boolean; settlementId?: string; error?: string }> {
   const effectiveDate = paymentDate || new Date().toISOString().split("T")[0];
@@ -541,6 +544,7 @@ export async function payAccountsReceivable(
     reference: options?.reference,
     idempotencyKey,
     notes: options?.notes,
+    bankAccountId: options?.bankAccountId,
   });
 
   if (!result.success) {

@@ -28,6 +28,7 @@ export type RegisterReceivableSettlementParams = {
   reference?: string;
   idempotencyKey?: string;
   notes?: string;
+  bankAccountId?: string;
 };
 
 export type RegisterPayableSettlementParams = {
@@ -38,6 +39,7 @@ export type RegisterPayableSettlementParams = {
   reference?: string;
   idempotencyKey?: string;
   notes?: string;
+  bankAccountId?: string;
 };
 
 export type BatchReceivableSettlementItem = {
@@ -71,6 +73,7 @@ export async function registerReceivableSettlement(
       p_idempotency_key: params.idempotencyKey ?? null,
       p_notes: params.notes ?? null,
       p_batch_id: null,
+      p_bank_account_id: params.bankAccountId ?? null,
     });
 
     if (error) throw error;
@@ -96,6 +99,7 @@ export async function registerPayableSettlement(
       p_idempotency_key: params.idempotencyKey ?? null,
       p_notes: params.notes ?? null,
       p_batch_id: null,
+      p_bank_account_id: params.bankAccountId ?? null,
     });
 
     if (error) throw error;
@@ -115,6 +119,7 @@ export async function registerReceivableSettlementBatch(args: {
   reference?: string;
   idempotencyKey?: string;
   notes?: string;
+  bankAccountId?: string;
 }): Promise<{ success: boolean; batchId?: string; error?: string }> {
   try {
     const effectiveDate = args.effectiveDate || new Date().toISOString().split("T")[0];
@@ -129,6 +134,7 @@ export async function registerReceivableSettlementBatch(args: {
       p_reference: args.reference ?? null,
       p_idempotency_key: args.idempotencyKey ?? null,
       p_notes: args.notes ?? null,
+      p_bank_account_id: args.bankAccountId ?? null,
     });
 
     if (error) throw error;

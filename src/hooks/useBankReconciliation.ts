@@ -16,6 +16,7 @@ import {
   type BankAccount,
   type BankReconciliation,
 } from "@/services/financial/bankReconciliationService";
+import { manualMatchReconciliationToSettlement } from "@/services/financial/reconciliationMatchService";
 import { toast } from "sonner";
 
 export const useBankReconciliation = (filters?: {
@@ -146,6 +147,27 @@ export const useBankReconciliation = (filters?: {
     },
   });
 
+  const matchSettlementManual = useMutation({
+    mutationFn: async (params: { transactionId: string; settlementId: string }) => {
+      const result = await manualMatchReconciliationToSettlement(
+        params.transactionId,
+        params.settlementId,
+      );
+      if (!result.success) {
+        throw new Error(result.error || "Erro ao vincular quitação");
+      }
+      return result;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["bank_transactions"] });
+      queryClient.invalidateQueries({ queryKey: ["reconciliation_summary"] });
+      toast.success("Transação vinculada à quitação");
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || "Erro ao vincular quitação");
+    },
+  });
+
   // Matching manual
   const matchManual = useMutation({
     mutationFn: async (params: {
@@ -193,6 +215,8 @@ export const useBankReconciliation = (filters?: {
     isMatching: matchTransactions.isPending,
     matchManual: matchManual.mutate,
     isMatchingManual: matchManual.isPending,
+    matchSettlementManual: matchSettlementManual.mutate,
+    isMatchingSettlementManual: matchSettlementManual.isPending,
   };
 };
 

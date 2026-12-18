@@ -32,6 +32,10 @@ import { resolveReceivableDebtorLabel } from "@/lib/financial/receivableCategori
 import type { AccountsReceivable } from "@/services/financial/accountsReceivableService";
 import { Loader2 } from "lucide-react";
 import { useAccountsReceivable } from "@/hooks/useAccountsReceivable";
+import {
+  EstablishmentBankAccountSelect,
+  resolveBankAccountIdForSettlement,
+} from "./EstablishmentBankAccountSelect";
 
 type LineAmount = { id: string; amount: string };
 
@@ -52,6 +56,7 @@ export function ReceivableBatchPaymentDialog({
   const [effectiveDate, setEffectiveDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [paymentMethod, setPaymentMethod] = useState("pix");
   const [reference, setReference] = useState("");
+  const [bankAccountSelect, setBankAccountSelect] = useState("_none");
 
   const [lines, setLines] = useState<LineAmount[]>(() =>
     receivables.map((r) => ({
@@ -89,6 +94,7 @@ export function ReceivableBatchPaymentDialog({
         effectiveDate,
         paymentMethod,
         reference: reference || undefined,
+        bankAccountId: resolveBankAccountIdForSettlement(bankAccountSelect),
       },
       {
         onSuccess: () => {
@@ -136,6 +142,8 @@ export function ReceivableBatchPaymentDialog({
             <Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Opcional" />
           </div>
         </div>
+
+        <EstablishmentBankAccountSelect value={bankAccountSelect} onValueChange={setBankAccountSelect} />
 
         <Table>
           <TableHeader>

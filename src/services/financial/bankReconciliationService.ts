@@ -3,6 +3,10 @@
  */
 
 import { supabase } from "@/integrations/supabase/client";
+import {
+  autoMatchReconciliationToSettlements,
+  listBankAccountsForEstablishment,
+} from "@/services/financial/sharedBankAccountService";
 
 export interface BankAccount {
   id: string;
@@ -45,6 +49,7 @@ export interface BankReconciliation {
   matched_payment_id?: string;
   matched_accounts_receivable_id?: string;
   matched_accounts_payable_id?: string;
+  matched_financial_settlement_id?: string;
   reconciliation_status: 'pending' | 'auto_matched' | 'manual_matched' | 'divergent' | 'ignored';
   matched_at?: string;
   matched_by?: string;
@@ -72,7 +77,12 @@ export async function createBankAccount(
 ): Promise<{ success: boolean; data?: BankAccount; error?: string }> {
   try {
     const { data: { user } } = await supabase.auth.getUser();
-    
+    const { data: estRow } = await supabase
+      .from("establishments")
+      .select("company_id")
+      .eq("id", establishmentId)
+      .maybeSingle();
+
     // Se for conta padrão, desmarcar outras
     if (data.is_default) {
       const { error: updateError } = await supabase
@@ -91,6 +101,8 @@ export async function createBankAccount(
       .from("bank_accounts")
       .insert({
         establishment_id: establishmentId,
+        company_id: estRow?.company_id ?? null,
+        sharing_scope: "exclusive",
         ...data,
         created_by: user?.id,
       })
@@ -121,6 +133,28 @@ export async function getBankAccounts(
   establishmentId: string
 ): Promise<{ success: boolean; data?: BankAccount[]; error?: string }> {
   try {
+    const shared = await listBankAccountsForEstablishment(establishmentId);
+    if (shared.success && shared.data && shared.data.length > 0) {
+      const mapped = shared.data.map((row) => ({
+        id: row.id,
+        establishment_id: row.home_establishment_id,
+        bank_name: row.bank_name,
+        bank_code: row.bank_code,
+        agency_number: row.agency_number,
+        account_number: row.account_number,
+        account_digit: row.account_digit,
+        account_type: row.account_type as BankAccount["account_type"],
+        holder_name: row.holder_name,
+        is_active: row.is_active,
+        is_default: row.is_default,
+        currency: "BRL",
+        created_at: "",
+        updated_at: "",
+        metadata: { sharing_scope: row.sharing_scope, is_shared: row.is_shared },
+      }));
+      return { success: true, data: mapped };
+    }
+
     const { data, error } = await supabase
       .from("bank_accounts")
       .select("*")
@@ -208,6 +242,15 @@ export async function autoMatchTransactions(
   bankAccountId?: string
 ): Promise<{ success: boolean; matched: number; error?: string }> {
   try {
+    let settlementMatched = 0;
+    const settlementResult = await autoMatchReconciliationToSettlements({
+      establishmentId,
+      bankAccountId,
+    });
+    if (settlementResult.success) {
+      settlementMatched = settlementResult.matched ?? 0;
+    }
+
     // Buscar transações pendentes
     let query = supabase
       .from("bank_reconciliation")
@@ -250,7 +293,7 @@ export async function autoMatchTransactions(
       }
     }
 
-    return { success: true, matched: matchedCount };
+    return { success: true, matched: matchedCount + settlementMatched };
   } catch (error: any) {
     console.error("Erro no matching automático:", error);
     return { success: false, matched: 0, error: error.message };
