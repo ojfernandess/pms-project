@@ -21,7 +21,6 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
-import { useAccessibleEstablishments } from "@/hooks/useAccessibleEstablishments";
 import {
   getBankAccountSharing,
   saveBankAccountSharing,
@@ -36,8 +35,7 @@ type Props = {
 
 export function BankAccountSharingDialog({ bankAccountId, open, onOpenChange }: Props) {
   const queryClient = useQueryClient();
-  const { selectedEstablishment } = useEstablishment();
-  const { establishments } = useAccessibleEstablishments();
+  const { selectedEstablishment, establishments } = useEstablishment();
 
   const [sharingScope, setSharingScope] = useState<BankSharingScope>("exclusive");
   const [sharedEstablishmentIds, setSharedEstablishmentIds] = useState<string[]>([]);

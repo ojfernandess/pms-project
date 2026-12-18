@@ -22,7 +22,6 @@ import { Loader2 } from "lucide-react";
 import { formatCurrency } from "@/lib/financialUtils";
 import { format } from "date-fns";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
-import { useAccessibleEstablishments } from "@/hooks/useAccessibleEstablishments";
 import { getBankAccountStatement } from "@/services/financial/sharedBankAccountService";
 
 type Props = {
@@ -30,8 +29,7 @@ type Props = {
 };
 
 export function BankAccountStatementPanel({ bankAccountId }: Props) {
-  const { selectedEstablishment } = useEstablishment();
-  const { establishments } = useAccessibleEstablishments();
+  const { selectedEstablishment, establishments } = useEstablishment();
   const companyEstablishments = useMemo(
     () =>
       establishments.filter(

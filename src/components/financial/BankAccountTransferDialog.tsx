@@ -23,7 +23,6 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import { getSelectedEstablishmentId } from "@/lib/establishmentUtils";
-import { useAccessibleEstablishments } from "@/hooks/useAccessibleEstablishments";
 import {
   formatBankAccountLabel,
   listBankAccountsForEstablishment,
@@ -50,9 +49,8 @@ async function loadAllAccessibleAccounts(establishmentIds: string[]): Promise<Es
 
 export function BankAccountTransferDialog({ open, onOpenChange, defaultFromAccountId }: Props) {
   const queryClient = useQueryClient();
-  const { selectedEstablishment } = useEstablishment();
+  const { selectedEstablishment, establishments } = useEstablishment();
   const establishmentId = selectedEstablishment?.id || getSelectedEstablishmentId();
-  const { establishments } = useAccessibleEstablishments();
 
   const establishmentIds = useMemo(() => establishments.map((e) => e.id), [establishments]);
 

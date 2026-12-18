@@ -23,7 +23,6 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useBankReconciliation } from "@/hooks/useBankReconciliation";
-import { useAccessibleEstablishments } from "@/hooks/useAccessibleEstablishments";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -42,8 +41,7 @@ export const BankAccountDialog = ({
   onOpenChange,
 }: BankAccountDialogProps) => {
   const { createAccount, isCreatingAccount } = useBankReconciliation();
-  const { selectedEstablishment } = useEstablishment();
-  const { establishments } = useAccessibleEstablishments();
+  const { selectedEstablishment, establishments } = useEstablishment();
   const companyEstablishments = establishments.filter(
     (e) => e.company_id && e.company_id === selectedEstablishment?.company_id,
   );
