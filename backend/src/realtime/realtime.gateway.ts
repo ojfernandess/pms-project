@@ -39,7 +39,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       return;
     }
     if (!provided || provided.split(".").length !== 3 || !this.jwt) {
-      this.logger.warn(`Rejected socket ${client.id}`);
+      if (provided) this.logger.warn(`Rejected socket ${client.id} (token JWT inválido)`);
+      else this.logger.debug(`Rejected socket ${client.id} (sem token)`);
       client.disconnect(true);
       return;
     }
@@ -147,9 +148,16 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private readToken(client: Socket): string {
     const auth = client.handshake.auth?.token;
     if (typeof auth === "string" && auth.length > 0) return auth;
+    const authorization = client.handshake.headers.authorization;
+    if (typeof authorization === "string" && authorization.toLowerCase().startsWith("bearer ")) {
+      return authorization.slice(7).trim();
+    }
     const header = client.handshake.headers["x-socket-token"];
     if (typeof header === "string") return header;
     if (Array.isArray(header) && typeof header[0] === "string") return header[0];
+    const queryToken = client.handshake.query?.token;
+    if (typeof queryToken === "string" && queryToken.length > 0) return queryToken;
+    if (Array.isArray(queryToken) && typeof queryToken[0] === "string") return queryToken[0];
     return "";
   }
 }

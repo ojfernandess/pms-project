@@ -77,7 +77,7 @@ import { ReservationPaymentModal } from "@/components/reservations/ReservationPa
 import { ReservationPaymentShareActions } from "@/components/reservations/ReservationPaymentShareActions";
 import { CancelReservationDialog } from "@/components/reservations/CancelReservationDialog";
 import { ReservationDialog } from "@/components/reservations/ReservationDialog";
-import { useReservations } from "@/hooks/useReservations";
+import { useReservationActions } from "@/hooks/useReservations";
 import { usePricing } from "@/hooks/usePricing";
 import { toast } from "sonner";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -206,7 +206,7 @@ const ReservationDetails = () => {
     isMarkingNoShow,
     checkOut,
     isCheckoutPending,
-  } = useReservations();
+  } = useReservationActions();
   const { calculatePrice } = usePricing();
   const { canDelete, canBilled } = usePermissions();
   

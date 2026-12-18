@@ -11,7 +11,7 @@ import { useWebCheckin } from "@/hooks/useWebCheckin";
 import { supabase } from "@/integrations/supabase/client";
 import { invokePmsFunction } from "@/lib/pmsApi";
 import { toast } from "sonner";
-import { useReservations } from "@/hooks/useReservations";
+import { useReservationActions } from "@/hooks/useReservations";
 import { useFnrhSettings } from "@/hooks/useFnrhSettings";
 import { logActivity } from "@/lib/activityLogger";
 import {
@@ -140,7 +140,7 @@ interface ManualCheckinDialogProps {
 
 export function ManualCheckinDialog({ open, onOpenChange, reservation }: ManualCheckinDialogProps) {
   const { saveGuests, saveDocuments, savePreferences, completeWebCheckin, createWebCheckin, getPreviousCheckinData } = useWebCheckin();
-  const { checkIn } = useReservations();
+  const { checkIn } = useReservationActions();
   const { data: fnrhSettings, isPending: fnrhSettingsLoading } = useFnrhSettings(
     reservation?.establishment_id,
   );

@@ -124,10 +124,12 @@ export function createNestSupabase(): SupabaseClient<Database> {
     }
     const { io } = await import("socket.io-client");
     const next = io(`${apiBase()}/realtime`, {
-      auth: { token: session.access_token },
       transports: ["websocket"],
-      reconnectionAttempts: 5,
-      reconnectionDelay: 2000,
+      reconnectionAttempts: 8,
+      reconnectionDelay: 3000,
+      auth: (cb) => {
+        void currentSession().then((s) => cb({ token: s?.access_token ?? "" }));
+      },
     });
     next.on("postgres_changes", (payload: { eventType: string; table: string; new: Record<string, unknown> | null; old: Record<string, unknown> | null }) => {
       for (const channel of channels) channel.dispatch(payload);

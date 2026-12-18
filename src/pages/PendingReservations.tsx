@@ -27,7 +27,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { usePendingReservations } from "@/hooks/usePendingReservations";
-import { useReservations } from "@/hooks/useReservations";
+import { useReservationActions } from "@/hooks/useReservations";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import { SplitReservationDialog } from "@/components/reservations/SplitReservationDialog";
 import { ChangeRoomDialog } from "@/components/reservations/ChangeRoomDialog";
@@ -66,7 +66,7 @@ const PendingReservations = () => {
   const navigate = useNavigate();
   const { establishmentId } = useParams<{ establishmentId?: string }>();
   const { selectedEstablishment } = useEstablishment();
-  const { cancelReservation } = useReservations();
+  const { cancelReservation } = useReservationActions();
   const { newOTAReservations, newCounterReservations, noCheckIn, overbookings, overbookingResolvedOperational, channexModified, channexCancelled, channexModifiedCompleted, channexCancelledCompleted, isLoading, refetch, markPendingAsResolved, isMarkingResolved, acceptChannexRevision, isAcceptingChannexRevision } =
     usePendingReservations();
   const [selectedOverbooking, setSelectedOverbooking] = useState<any | null>(null);

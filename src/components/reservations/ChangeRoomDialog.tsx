@@ -19,7 +19,7 @@ import { AlertCircle, CheckCircle2, Loader2, Bed } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { formatCurrency } from "@/lib/reservationUtils";
-import { useReservations } from "@/hooks/useReservations";
+import { useReservationActions } from "@/hooks/useReservations";
 import { validateRoomAvailability } from "@/lib/reservationUtils";
 
 interface ChangeRoomDialogProps {
@@ -44,7 +44,7 @@ export const ChangeRoomDialog = ({
   const [otherCategories, setOtherCategories] = useState<any[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>("");
   const [otherCategoryRooms, setOtherCategoryRooms] = useState<any[]>([]);
-  const { updateReservation } = useReservations();
+  const { updateReservation } = useReservationActions();
 
   // Buscar outras categorias
   useEffect(() => {

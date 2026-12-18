@@ -39,6 +39,11 @@ export type UseReservationsOptions = {
   listQueryEnabled?: boolean;
 };
 
+/** Somente mutations (diálogos/mapa) — não dispara a listagem pesada nem toast de erro da lista. */
+export function useReservationActions() {
+  return useReservations({ listQueryEnabled: false });
+}
+
 export const useReservations = (options?: UseReservationsOptions) => {
   const listQueryEnabled = options?.listQueryEnabled !== false;
   const queryClient = useQueryClient();
@@ -116,7 +121,9 @@ export const useReservations = (options?: UseReservationsOptions) => {
 
         if (error) {
           console.error("Erro ao carregar reservas:", error);
-          toast.error("Erro ao carregar reservas");
+          if (listQueryEnabled) {
+            toast.error("Erro ao carregar reservas");
+          }
           throw error;
         }
 

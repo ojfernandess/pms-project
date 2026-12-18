@@ -15,7 +15,7 @@ import { getSelectedEstablishmentId } from "@/lib/establishmentUtils";
 import { validateCategoryAvailability } from "@/lib/reservationUtils";
 import { useQueryClient } from "@tanstack/react-query";
 import { ContactUnavailableModal } from "@/components/webcheckin/ContactUnavailableModal";
-import { useReservations } from "@/hooks/useReservations";
+import { useReservationActions } from "@/hooks/useReservations";
 
 interface ExtendReservationDialogProps {
   open: boolean;
@@ -39,7 +39,7 @@ export const ExtendReservationDialog = ({
   const { isStripeEnabled } = useStripe();
   const { calculatePrice } = usePricing();
   const queryClient = useQueryClient();
-  const { updateReservation } = useReservations();
+  const { updateReservation } = useReservationActions();
   const [additionalNights, setAdditionalNights] = useState(1);
   const [paymentDialogOpen, setPaymentDialogOpen] = useState(false);
   const [newCheckout, setNewCheckout] = useState<Date | null>(null);
