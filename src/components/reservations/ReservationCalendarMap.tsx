@@ -84,6 +84,15 @@ import {
   MAP_VIRTUALIZE_MIN_ROWS,
   type MapVirtualRow,
 } from "@/lib/reservationMapVirtualRows";
+import {
+  isParkingMapCategory,
+  MAP_PARKING_CATEGORY_HEADER_GRID_CELL_CLASS,
+  MAP_PARKING_CATEGORY_HEADER_LABEL_CLASS,
+  MAP_PARKING_CATEGORY_HEADER_ROW_CLASS,
+  MAP_PARKING_ROOM_LABEL_CLASS,
+  MAP_PARKING_ROOM_ROW_CLASS,
+  splitMapLodgingAndParking,
+} from "@/lib/reservationMapCategory";
 
 /** Quarto interditado manualmente ou em manutenção ativa. */
 const isRoomUnavailableForBooking = (room: { is_blocked?: boolean | null; status?: string | null } | null | undefined) =>
@@ -549,16 +558,15 @@ export const ReservationCalendarMap = ({
 
       // Converter para array e ordenar quartos
       // Mostrar todas as categorias, mesmo sem quartos
-      const categoriesWithRooms = Array.from(categoriesMap.values())
-        .map((category: any) => ({
-          ...category,
-          rooms: category.rooms.sort((a: any, b: any) => 
-            a.room_number.localeCompare(b.room_number, undefined, { numeric: true })
-          )
-      }))
-        .sort((a: any, b: any) => String(a.name).localeCompare(String(b.name)));
+      const categoriesWithRooms = Array.from(categoriesMap.values()).map((category: any) => ({
+        ...category,
+        rooms: category.rooms.sort((a: any, b: any) =>
+          a.room_number.localeCompare(b.room_number, undefined, { numeric: true }),
+        ),
+      }));
 
-      return categoriesWithRooms;
+      const { lodging, parking } = splitMapLodgingAndParking(categoriesWithRooms);
+      return [...lodging, ...parking];
     },
     enabled: !!establishmentId,
     staleTime: 5 * 60_000,
@@ -3488,11 +3496,6 @@ export const ReservationCalendarMap = ({
               
               const result: JSX.Element[] = [];
 
-              const splitLodgingAndParking = (cats: any[]) => ({
-                lodging: cats.filter((c) => c.category_kind !== "parking"),
-                parking: cats.filter((c) => c.category_kind === "parking"),
-              });
-
               const renderParkingSectionHeader = (title: string, key: string) => (
                 <div
                   key={key}
@@ -3532,10 +3535,16 @@ export const ReservationCalendarMap = ({
               const renderCategoryHeaderRow = (category: any) => {
                 const rooms = category.rooms || [];
                 const isExpanded = expandedCategories.has(category.id);
+                const isParkingCategory = isParkingMapCategory(category);
 
                 return (
                   <div
-                    className="flex border-b border-slate-200/80 bg-slate-50/90 hover:bg-slate-100/80 transition-colors duration-150 overflow-visible"
+                    className={cn(
+                      "flex border-b transition-colors duration-150 overflow-visible",
+                      isParkingCategory
+                        ? MAP_PARKING_CATEGORY_HEADER_ROW_CLASS
+                        : "border-slate-200/80 bg-slate-50/90 hover:bg-slate-100/80",
+                    )}
                     style={{
                       minHeight: "40px",
                       width: "100%",
@@ -3543,23 +3552,57 @@ export const ReservationCalendarMap = ({
                       ...mapGridRowVisibilityStyle,
                     }}
                   >
-                    <div className="w-32 sm:w-48 md:w-56 flex-shrink-0 px-2 py-1.5 border-r border-slate-200 bg-slate-50/90 flex items-center gap-1.5 sm:gap-2">
+                    <div
+                      className={cn(
+                        "w-32 sm:w-48 md:w-56 flex-shrink-0 px-2 py-1.5 border-r flex items-center gap-1.5 sm:gap-2",
+                        isParkingCategory
+                          ? MAP_PARKING_CATEGORY_HEADER_LABEL_CLASS
+                          : "border-slate-200 bg-slate-50/90",
+                      )}
+                    >
                       <button
                         onClick={() => toggleCategory(category.id)}
-                        className="p-1 sm:p-1.5 hover:bg-white rounded-md transition-colors duration-150 border border-transparent hover:border-slate-200 flex-shrink-0 touch-manipulation"
+                        className={cn(
+                          "p-1 sm:p-1.5 rounded-md transition-colors duration-150 border flex-shrink-0 touch-manipulation",
+                          isParkingCategory
+                            ? "border-slate-500/60 hover:bg-slate-500/30"
+                            : "border-transparent hover:border-slate-200 hover:bg-white",
+                        )}
                         aria-label={isExpanded ? "Recolher categoria" : "Expandir categoria"}
                       >
                         {isExpanded ? (
-                          <ChevronDown className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-600" />
+                          <ChevronDown
+                            className={cn(
+                              "h-3.5 w-3.5 sm:h-4 sm:w-4",
+                              isParkingCategory ? "text-slate-100" : "text-slate-600",
+                            )}
+                          />
                         ) : (
-                          <ChevronRight className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-600" />
+                          <ChevronRight
+                            className={cn(
+                              "h-3.5 w-3.5 sm:h-4 sm:w-4",
+                              isParkingCategory ? "text-slate-100" : "text-slate-600",
+                            )}
+                          />
                         )}
                       </button>
-                      <span className="font-semibold text-[10px] sm:text-[11px] uppercase text-slate-800 tracking-wide truncate">
-                        {category.category_kind === "parking" ? "🅿️ " : ""}
+                      <span
+                        className={cn(
+                          "font-semibold text-[10px] sm:text-[11px] uppercase tracking-wide truncate",
+                          isParkingCategory ? "text-slate-50" : "text-slate-800",
+                        )}
+                      >
+                        {isParkingCategory ? "🅿️ " : ""}
                         {category.name}
                       </span>
-                      <span className="text-[9px] sm:text-[10px] text-slate-500 font-medium bg-white border border-slate-200 px-1.5 py-0.5 rounded-md flex-shrink-0">
+                      <span
+                        className={cn(
+                          "text-[9px] sm:text-[10px] font-medium px-1.5 py-0.5 rounded-md flex-shrink-0 border",
+                          isParkingCategory
+                            ? "bg-slate-700/80 text-slate-100 border-slate-500/60"
+                            : "text-slate-500 bg-white border-slate-200",
+                        )}
+                      >
                         {rooms.length}
                       </span>
                     </div>
@@ -3653,11 +3696,14 @@ export const ReservationCalendarMap = ({
                           <div
                             key={date.toISOString()}
                             className={cn(
-                              "relative border-r border-slate-100 last:border-r-0 px-1 py-1 text-center flex flex-col justify-center select-none",
-                              isSameDay(date, new Date()) && "bg-sky-50/40",
+                              "relative border-r last:border-r-0 px-1 py-1 text-center flex flex-col justify-center select-none",
+                              isParkingCategory
+                                ? MAP_PARKING_CATEGORY_HEADER_GRID_CELL_CLASS
+                                : "border-slate-100",
+                              !isParkingCategory && isSameDay(date, new Date()) && "bg-sky-50/40",
                               isOccupied
                                 ? "bg-slate-100/60 opacity-70"
-                                : "bg-slate-50/50"
+                                : !isParkingCategory && "bg-slate-50/50",
                             )}
                             style={{ 
                               minWidth: viewDays <= 14 ? '90px' : viewDays <= 30 ? '70px' : viewDays <= 60 ? '50px' : '40px',
@@ -3717,6 +3763,7 @@ export const ReservationCalendarMap = ({
               const renderRoomRow = (category: any, room: any) => {
                     const roomReservations = reservationsByRoom[room.id] || [];
                     const visibleReservations = (visibleReservationsByRoom[room.id] || []) as any[];
+                    const isParkingCategory = isParkingMapCategory(category);
 
                     const isMaintenance = isRoomInMaintenanceCb(room);
                     const hasPartialMaintenance = maintenanceTickets.some(
@@ -3730,24 +3777,28 @@ export const ReservationCalendarMap = ({
 
                     return (
                       <div key={room.id} className={cn(
-                        "flex transition-colors duration-150 relative border-b border-slate-100",
+                        "flex transition-colors duration-150 relative border-b",
                         isInterdicted
-                          ? "bg-rose-50/40 hover:bg-rose-50/60"
+                          ? "bg-rose-50/40 hover:bg-rose-50/60 border-slate-100"
                           : isMaintenance
-                          ? "bg-amber-50/40 hover:bg-amber-50/60"
+                          ? "bg-amber-50/40 hover:bg-amber-50/60 border-slate-100"
+                          : isParkingCategory
+                          ? MAP_PARKING_ROOM_ROW_CLASS
                           : hasPartialMaintenance
-                          ? "bg-white hover:bg-slate-50/60"
-                          : "bg-white hover:bg-slate-50/60"
+                          ? "bg-white hover:bg-slate-50/60 border-slate-100"
+                          : "bg-white hover:bg-slate-50/60 border-slate-100"
                       )}
                       style={{ minHeight: "40px", height: mapVirtualizeActive ? "40px" : undefined, ...mapGridRowVisibilityStyle }}
                     >
                         <div className={cn(
-                          "w-32 sm:w-48 md:w-56 flex-shrink-0 px-2 py-1.5 pl-4 sm:pl-7 border-r border-slate-100 text-[10px] sm:text-xs flex items-center gap-1.5 sm:gap-2",
+                          "w-32 sm:w-48 md:w-56 flex-shrink-0 px-2 py-1.5 pl-4 sm:pl-7 border-r text-[10px] sm:text-xs flex items-center gap-1.5 sm:gap-2",
                           isInterdicted
-                            ? "bg-rose-50/50"
+                            ? "bg-rose-50/50 border-slate-100"
                             : isMaintenance
-                            ? "bg-amber-50/50"
-                            : "bg-white"
+                            ? "bg-amber-50/50 border-slate-100"
+                            : isParkingCategory
+                            ? MAP_PARKING_ROOM_LABEL_CLASS
+                            : "bg-white border-slate-100"
                         )}>
                           {isInterdicted && (
                             <Lock className="h-3.5 w-3.5 text-rose-500 flex-shrink-0" />
@@ -4428,7 +4479,7 @@ export const ReservationCalendarMap = ({
               };
               
               const categoriesWithoutBuilding = categoriesByBuilding.get(null) || [];
-              const noBuildingSplit = splitLodgingAndParking(categoriesWithoutBuilding);
+              const noBuildingSplit = splitMapLodgingAndParking(categoriesWithoutBuilding);
               noBuildingSplit.lodging.forEach((category: any) => {
                 result.push(renderCategory(category));
               });
@@ -4487,7 +4538,7 @@ export const ReservationCalendarMap = ({
                       </div>
                       
                       {isBuildingExpanded && (() => {
-                        const { lodging, parking } = splitLodgingAndParking(buildingCategories);
+                        const { lodging, parking } = splitMapLodgingAndParking(buildingCategories);
                         return (
                           <>
                             {lodging.map((category: any) => renderCategory(category))}
@@ -4566,7 +4617,7 @@ export const ReservationCalendarMap = ({
       {quickDialogData &&
         (() => {
           const quickCategory = categories.find((c: { id?: string }) => c.id === quickDialogData.category_id);
-          const isParking = quickCategory?.category_kind === "parking";
+          const isParking = isParkingMapCategory(quickCategory);
           if (isParking) {
             return (
               <ParkingQuickReservationDialog

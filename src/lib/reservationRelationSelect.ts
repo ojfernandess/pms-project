@@ -13,7 +13,7 @@ export const RESERVATION_ROOM_CATEGORIES_EMBED_COLUMNS =
 
 /** Mesmo embed de categoria sem textos/listas grandes — para listagem/refetch em massa (evita timeout 500 no PostgREST). */
 export const RESERVATION_ROOM_CATEGORIES_LIST_EMBED_COLUMNS =
-  "id, name, slug, type, color, day_use, privacy, bed_type, size_sqm, base_price, created_at, updated_at, building_id, abbreviation, courtesy_age, display_order, courtesy_limit, show_in_public, capacity_adults, capacity_children, minimum_occupancy, maximum_occupancy, standard_occupancy, accommodation_quantity, highlight_badge, establishment_id";
+  "id, name, slug, type, color, category_kind, day_use, privacy, bed_type, size_sqm, base_price, created_at, updated_at, building_id, abbreviation, courtesy_age, display_order, courtesy_limit, show_in_public, capacity_adults, capacity_children, minimum_occupancy, maximum_occupancy, standard_occupancy, accommodation_quantity, highlight_badge, establishment_id";
 
 /** Mapa de reservas: só colunas usadas na grade (sem embed de clientes). */
 export const RESERVATION_MAP_SELECT = `

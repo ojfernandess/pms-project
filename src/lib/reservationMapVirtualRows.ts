@@ -14,20 +14,14 @@ export type MapVirtualRow =
   | { kind: "category"; key: string; categoryId: string; height: number }
   | { kind: "room"; key: string; categoryId: string; roomId: string; height: number };
 
-type CategoryRow = {
+import { splitMapLodgingAndParking, type MapCategoryFields } from "@/lib/reservationMapCategory";
+
+type CategoryRow = MapCategoryFields & {
   id: string;
   building_id?: string | null;
-  category_kind?: string | null;
   buildings?: { id: string; name?: string | null } | null;
   rooms?: { id: string }[];
 };
-
-function splitLodgingAndParking<T extends CategoryRow>(cats: T[]) {
-  return {
-    lodging: cats.filter((c) => c.category_kind !== "parking"),
-    parking: cats.filter((c) => c.category_kind === "parking"),
-  };
-}
 
 function appendCategoryRows(
   rows: MapVirtualRow[],
@@ -88,7 +82,7 @@ export function buildReservationMapVirtualRows(
   }
 
   const withoutBuilding = byBuilding.get(null) || [];
-  const noBuildingSplit = splitLodgingAndParking(withoutBuilding);
+  const noBuildingSplit = splitMapLodgingAndParking(withoutBuilding);
 
   for (const category of noBuildingSplit.lodging) {
     appendCategoryRows(rows, category, expandedCategories);
@@ -105,7 +99,7 @@ export function buildReservationMapVirtualRows(
     });
     if (!expandedBuildings.has(buildingId)) continue;
 
-    const { lodging, parking } = splitLodgingAndParking(buildingCategories);
+    const { lodging, parking } = splitMapLodgingAndParking(buildingCategories);
     for (const category of lodging) {
       appendCategoryRows(rows, category, expandedCategories);
     }
