@@ -3513,6 +3513,7 @@ export const ReservationCalendarMap = ({
 
               const renderCategoryHeaderRow = (category: any) => {
                 const rooms = category.rooms || [];
+                const isExpanded = expandedCategories.has(category.id);
 
                 return (
                   <div
