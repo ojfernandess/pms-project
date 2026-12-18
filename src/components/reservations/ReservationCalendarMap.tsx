@@ -3,8 +3,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Calendar } from "@/components/ui/calendar";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ReservationMapDateNavigator } from "@/components/reservations/ReservationMapDateNavigator";
 import { format, addDays, eachDayOfInterval, parseISO, startOfDay, isSameDay, differenceInDays, isAfter, isBefore } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { CalendarIcon, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, GripVertical, X, Lock, User, Users, CircleParking, Wrench, LogIn, LogOut, DollarSign, CalendarDays, Tag, Loader2 } from "lucide-react";
@@ -26,7 +25,6 @@ import { fetchMapReservationsForRange } from "@/lib/reservationMapQuery";
 import {
   readReservationMapViewport,
   writeReservationMapViewport,
-  reservationMapCalendarYearBounds,
 } from "@/lib/reservationMapViewport";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useNavigate, useParams } from "react-router-dom";
@@ -293,10 +291,8 @@ export const ReservationCalendarMap = ({
   const { settings: hotelSettings } = useHotelSettings(establishmentId || undefined);
   useEstablishmentReservationRealtime(establishmentId);
   const isHoverPreviewEnabled = (hotelSettings as any)?.map_reservation_hover_preview !== false;
-  const mapCalendarYearBounds = useMemo(() => reservationMapCalendarYearBounds(), []);
   const [startDate, setStartDate] = useState(() => startOfDay(new Date()));
   const [viewDays, setViewDays] = useState(30);
-  const [mapDatePickerMonth, setMapDatePickerMonth] = useState(() => startOfDay(new Date()));
   const skipMapViewportWriteRef = useRef(true);
 
   useEffect(() => {
@@ -306,7 +302,6 @@ export const ReservationCalendarMap = ({
     if (saved) {
       setStartDate(saved.startDate);
       setViewDays(saved.viewDays);
-      setMapDatePickerMonth(saved.startDate);
     }
   }, [establishmentId]);
 
@@ -318,10 +313,6 @@ export const ReservationCalendarMap = ({
     }
     writeReservationMapViewport(establishmentId, { startDate, viewDays });
   }, [establishmentId, startDate, viewDays]);
-
-  useEffect(() => {
-    setMapDatePickerMonth(startDate);
-  }, [startDate]);
 
   // Período visível para pré-carregar rate_calendar (alinhado ao mapa de tarifas e Grid ARI)
   const rateCalendarDateRange = useMemo(() => ({
@@ -3320,86 +3311,19 @@ export const ReservationCalendarMap = ({
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-2.5">
-          <Popover
-            onOpenChange={(open) => {
-              if (open) setMapDatePickerMonth(startDate);
-            }}
-          >
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                className="w-full sm:w-[200px] md:w-[220px] justify-start text-left font-normal h-9 border-slate-200 bg-white shadow-sm hover:bg-slate-50"
-              >
-                <CalendarIcon className="mr-2 h-3.5 w-3.5 flex-shrink-0 text-slate-500" />
-                <span className="text-xs sm:text-sm truncate text-slate-700">
-                  {format(startDate, "dd 'de' MMMM 'de' yyyy", { locale: ptBR })}
-                </span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-0" align="start">
-              <Calendar
-                mode="single"
-                selected={startDate}
-                month={mapDatePickerMonth}
-                onMonthChange={setMapDatePickerMonth}
-                onSelect={(date) => date && setStartDate(startOfDay(date))}
-                initialFocus
-                captionLayout="dropdown-buttons"
-                fromYear={mapCalendarYearBounds.fromYear}
-                toYear={mapCalendarYearBounds.toYear}
-                locale={ptBR}
-              />
-            </PopoverContent>
-          </Popover>
-
-          <div className="flex items-center gap-1.5 sm:gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-9 px-3 border-slate-200 bg-white shadow-sm text-xs font-medium text-slate-700 hover:bg-slate-50"
-              onClick={() => setStartDate(startOfDay(new Date()))}
-            >
-              Hoje
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-9 w-9 flex-shrink-0 border-slate-200 bg-white shadow-sm"
-              onClick={() => setStartDate(addDays(startDate, -viewDays))}
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </Button>
-            <Button
-              variant="outline"
-              size="icon"
-              className="h-9 w-9 flex-shrink-0 border-slate-200 bg-white shadow-sm"
-              onClick={() => setStartDate(addDays(startDate, viewDays))}
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-
-            <Select value={viewDays.toString()} onValueChange={(v) => setViewDays(Number(v))}>
-              <SelectTrigger className="w-full sm:w-[110px] h-9 border-slate-200 bg-white shadow-sm text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="7">7 dias</SelectItem>
-                <SelectItem value="14">14 dias</SelectItem>
-                <SelectItem value="30">30 dias</SelectItem>
-                <SelectItem value="60">60 dias</SelectItem>
-                <SelectItem value="90">90 dias</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+        <ReservationMapDateNavigator
+          startDate={startDate}
+          onStartDateChange={(date) => setStartDate(startOfDay(date))}
+          viewDays={viewDays}
+          onViewDaysChange={setViewDays}
+        />
       </div>
 
       {/* Grid */}
       <Card className="p-0 overflow-x-auto -mx-4 sm:mx-0 border-slate-200/90 shadow-sm rounded-xl">
         <div className="min-w-full" style={{ 
-          '--cell-width': viewDays <= 14 ? '90px' : viewDays <= 30 ? '70px' : viewDays <= 60 ? '50px' : '40px',
-          minWidth: `${192 + (visibleDates.length * (viewDays <= 14 ? 90 : viewDays <= 30 ? 70 : viewDays <= 60 ? 50 : 40))}px`
+          '--cell-width': viewDays <= 15 ? '90px' : viewDays <= 30 ? '70px' : viewDays <= 60 ? '50px' : '40px',
+          minWidth: `${192 + (visibleDates.length * (viewDays <= 15 ? 90 : viewDays <= 30 ? 70 : viewDays <= 60 ? 50 : 40))}px`
         } as React.CSSProperties}>
           {/* Cabeçalho com datas */}
           <div className="bg-white border-b border-slate-200 sticky top-0 z-20">
