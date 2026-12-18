@@ -580,7 +580,10 @@ export const ReservationCalendarMap = ({
     getScrollElement: () => (mapVirtualizeActive ? mapScrollRef.current : null),
     estimateSize: (index) => mapVirtualRows[index]?.height ?? 40,
     overscan: 12,
+    measureElement: (element) => element?.getBoundingClientRect().height ?? 40,
   });
+
+  const mapGridRowVisibilityStyle = mapVirtualizeActive ? undefined : MAP_GRID_ROW_CONTENT_VISIBILITY_STYLE;
 
   // Função para obter preço com regras dinâmicas aplicadas
   const getPriceWithDynamicRules = useCallback(async (
@@ -3518,7 +3521,12 @@ export const ReservationCalendarMap = ({
                 return (
                   <div
                     className="flex border-b border-slate-200/80 bg-slate-50/90 hover:bg-slate-100/80 transition-colors duration-150 overflow-visible"
-                    style={{ minHeight: "40px", width: "100%", ...MAP_GRID_ROW_CONTENT_VISIBILITY_STYLE }}
+                    style={{
+                      minHeight: "40px",
+                      width: "100%",
+                      height: mapVirtualizeActive ? "40px" : undefined,
+                      ...mapGridRowVisibilityStyle,
+                    }}
                   >
                     <div className="w-32 sm:w-48 md:w-56 flex-shrink-0 px-2 py-1.5 border-r border-slate-200 bg-slate-50/90 flex items-center gap-1.5 sm:gap-2">
                       <button
@@ -3716,7 +3724,7 @@ export const ReservationCalendarMap = ({
                           ? "bg-white hover:bg-slate-50/60"
                           : "bg-white hover:bg-slate-50/60"
                       )}
-                      style={{ minHeight: "40px", ...MAP_GRID_ROW_CONTENT_VISIBILITY_STYLE }}
+                      style={{ minHeight: "40px", height: mapVirtualizeActive ? "40px" : undefined, ...mapGridRowVisibilityStyle }}
                     >
                         <div className={cn(
                           "w-32 sm:w-48 md:w-56 flex-shrink-0 px-2 py-1.5 pl-4 sm:pl-7 border-r border-slate-100 text-[10px] sm:text-xs flex items-center gap-1.5 sm:gap-2",
@@ -4509,11 +4517,15 @@ export const ReservationCalendarMap = ({
                         return (
                           <div
                             key={planRow.key}
+                            data-index={virtualRow.index}
+                            ref={mapRowVirtualizer.measureElement}
                             style={{
                               position: "absolute",
                               top: 0,
                               left: 0,
                               width: "100%",
+                              height: `${virtualRow.size}px`,
+                              overflow: "hidden",
                               transform: `translateY(${virtualRow.start}px)`,
                             }}
                           >

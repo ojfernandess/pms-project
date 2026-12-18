@@ -1,11 +1,11 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { getSelectedEstablishmentId } from "@/lib/establishmentUtils";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import type { TablesInsert, TablesUpdate } from "@/integrations/supabase/types";
 import { logActivity, createReservationUpdateDescription } from "@/lib/activityLogger";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useEstablishmentReservationRealtime } from "@/hooks/useEstablishmentReservationRealtime";
 import { recalculatePolicyAfterDateChange } from "@/utils/cancellationPolicyDateChange";
 import { recordProcessedRefund } from "@/services/financial/refundService";
@@ -26,10 +26,14 @@ import {
   stripClientOnlyReservationFields,
 } from "@/lib/reservationCreateTypes";
 import {
-  RESERVATION_RELATIONS_LIST_SELECT,
   RESERVATION_RELATIONS_ROOMS_CATEGORIES_SELECT,
   RESERVATION_RELATIONS_WITH_PRICING_PLAN_SELECT,
 } from "@/lib/reservationRelationSelect";
+import {
+  fetchReservationListPage,
+  RESERVATION_LIST_PAGE_SIZE,
+  scheduleCancelExpiredPreregistrations,
+} from "@/lib/reservationListFetchQueue";
 
 type ReservationInsert = TablesInsert<"reservations">;
 type ReservationUpdate = TablesUpdate<"reservations">;
@@ -58,92 +62,59 @@ export const useReservations = (options?: UseReservationsOptions) => {
     return getSelectedEstablishmentId();
   };
 
-  // Buscar todas as reservas com joins
-  const reservationsQuery = useQuery({
-    queryKey: ["reservations", selectedEstablishment?.id],
-    enabled: listQueryEnabled && !!getEstablishmentId(),
-    refetchInterval: listQueryEnabled ? 60000 : false,
-    queryFn: async () => {
-      const establishmentId = getEstablishmentId();
-      
-      // Verificar e cancelar pré-reservas expiradas antes de buscar as reservas
-      // Isso garante que as pré-reservas expiradas sejam canceladas automaticamente
+  const establishmentIdForList = getEstablishmentId();
+
+  const reservationsQuery = useInfiniteQuery({
+    queryKey: ["reservations", selectedEstablishment?.id, "list"],
+    enabled: listQueryEnabled && !!establishmentIdForList,
+    refetchInterval: listQueryEnabled ? 60_000 : false,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, _allPages, lastPageParam) =>
+      lastPage.length >= RESERVATION_LIST_PAGE_SIZE ? lastPageParam + RESERVATION_LIST_PAGE_SIZE : undefined,
+    queryFn: async ({ pageParam, signal }) => {
+      scheduleCancelExpiredPreregistrations();
       try {
-        // Primeiro, verificar quantas pré-reservas existem com expiration_date
-        const { data: preregistrations, error: checkError } = await supabase
-          .from("reservations")
-          .select("id, reservation_code, expiration_date, status")
-          .eq("status", "preregistration")
-          .not("expiration_date", "is", null)
-          .limit(10);
-        
-        if (!checkError && preregistrations && preregistrations.length > 0) {
-          console.log("📋 Pré-reservas encontradas:", preregistrations.map((r: any) => ({
-            code: r.reservation_code,
-            expiration: r.expiration_date,
-            status: r.status,
-            expired: new Date(r.expiration_date) <= new Date()
-          })));
+        return await fetchReservationListPage(establishmentIdForList, pageParam, signal);
+      } catch (error) {
+        console.error("Erro ao carregar reservas:", error);
+        if (listQueryEnabled) {
+          toast.error("Erro ao carregar reservas");
         }
-        
-        const { data: cancelledCount, error: cancelError } = await supabase.rpc("cancel_expired_preregistrations");
-        if (cancelError) {
-          console.error("❌ Erro ao cancelar pré-reservas expiradas:", cancelError);
-          // Não bloquear o carregamento se houver erro ao cancelar
-        } else if (cancelledCount && cancelledCount > 0) {
-          console.log(`✅ ${cancelledCount} pré-reserva(s) expirada(s) cancelada(s) automaticamente`);
-        } else {
-          console.log("ℹ️ Nenhuma pré-reserva expirada encontrada para cancelar");
-        }
-      } catch (err) {
-        console.error("❌ Erro ao executar cancelamento de pré-reservas expiradas:", err);
-        // Não bloquear o carregamento se houver erro
+        throw error;
       }
-      
-      const PAGE_SIZE = 500;
-      const allRows: unknown[] = [];
-      let rangeFrom = 0;
-      let hasMore = true;
-
-      while (hasMore) {
-        let query = supabase
-          .from("reservations")
-          .select(RESERVATION_RELATIONS_LIST_SELECT)
-          .is("lodging_reservation_id", null)
-          .order("checkin_date", { ascending: false })
-          .range(rangeFrom, rangeFrom + PAGE_SIZE - 1);
-
-        if (establishmentId) {
-          query = query.eq("establishment_id", establishmentId);
-        }
-
-        const { data, error } = await query;
-
-        if (error) {
-          console.error("Erro ao carregar reservas:", error);
-          if (listQueryEnabled) {
-            toast.error("Erro ao carregar reservas");
-          }
-          throw error;
-        }
-
-        const chunk = data || [];
-        allRows.push(...chunk);
-        hasMore = chunk.length >= PAGE_SIZE;
-        rangeFrom += PAGE_SIZE;
-      }
-
-      if (allRows.length > 0) {
-        setTimeout(() => {
-          void reconcileLoadedReservationsPaymentStatus(allRows as any[], establishmentId).catch((error) => {
-            console.error("Erro ao reconciliar status por pagamento:", error);
-          });
-        }, 100);
-      }
-
-      return allRows;
     },
   });
+
+  const reservationsList = useMemo(
+    () => reservationsQuery.data?.pages.flat() ?? [],
+    [reservationsQuery.data],
+  );
+
+  const {
+    hasNextPage,
+    isFetchingNextPage,
+    isPending: listPending,
+    isError: listLoadError,
+    fetchNextPage,
+    data: listPages,
+  } = reservationsQuery;
+
+  useEffect(() => {
+    if (!listQueryEnabled) return;
+    if (hasNextPage && !isFetchingNextPage && !listPending && !listLoadError) {
+      void fetchNextPage();
+    }
+  }, [listQueryEnabled, hasNextPage, isFetchingNextPage, listPending, listLoadError, fetchNextPage, listPages]);
+
+  useEffect(() => {
+    if (!listQueryEnabled || listPending || listLoadError) return;
+    if (hasNextPage) return;
+    const allRows = reservationsList;
+    if (allRows.length === 0) return;
+    void reconcileLoadedReservationsPaymentStatus(allRows as any[], establishmentIdForList).catch((error) => {
+      console.error("Erro ao reconciliar status por pagamento:", error);
+    });
+  }, [listQueryEnabled, hasNextPage, listPending, listLoadError, reservationsList, establishmentIdForList]);
 
   // Criar nova reserva com proteção contra race conditions
   const createReservation = useMutation({
@@ -1325,8 +1296,10 @@ export const useReservations = (options?: UseReservationsOptions) => {
   }, [queryClient]);
 
   return {
-    reservations: reservationsQuery.data || [],
-    isLoading: reservationsQuery.isLoading,
+    reservations: listQueryEnabled ? reservationsList : [],
+    isLoading: listQueryEnabled ? reservationsQuery.isPending : false,
+    isFetchingMore: listQueryEnabled ? reservationsQuery.isFetchingNextPage : false,
+    listFullyLoaded: listQueryEnabled ? !reservationsQuery.hasNextPage && !reservationsQuery.isPending : true,
     refetch: reservationsQuery.refetch,
     createReservation: createReservation.mutateAsync,
     updateReservation: updateReservation.mutateAsync,

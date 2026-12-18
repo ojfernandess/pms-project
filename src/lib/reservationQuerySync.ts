@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query";
+import type { InfiniteData, QueryClient } from "@tanstack/react-query";
 
 export type ReservationPatch = {
   id: string;
@@ -29,6 +29,13 @@ export function patchReservationsInQueryCache(queryClient: QueryClient, patches:
     if (Array.isArray(old)) {
       return applyPatchesToList(old as { id: string }[], patchById);
     }
+    if (typeof old === "object" && old !== null && "pages" in old) {
+      const infinite = old as InfiniteData<{ id: string }[]>;
+      const pages = infinite.pages.map((page) => applyPatchesToList(page, patchById));
+      const unchanged = pages.every((page, i) => page === infinite.pages[i]);
+      if (unchanged) return old;
+      return { ...infinite, pages };
+    }
     return old;
   });
 }
@@ -39,6 +46,26 @@ export function upsertReservationInQueryCache<T extends { id: string }>(
   reservation: T,
 ): void {
   queryClient.setQueriesData({ queryKey: ["reservations"] }, (old: unknown) => {
+    if (typeof old === "object" && old !== null && "pages" in old) {
+      const infinite = old as InfiniteData<T[]>;
+      let touched = false;
+      const pages = infinite.pages.map((page) => {
+        const idx = page.findIndex((r) => r.id === reservation.id);
+        if (idx >= 0) {
+          touched = true;
+          const next = [...page];
+          next[idx] = { ...next[idx], ...reservation };
+          return next;
+        }
+        return page;
+      });
+      if (!touched && infinite.pages.length > 0) {
+        const nextPages = [...pages];
+        nextPages[0] = [reservation, ...nextPages[0]];
+        return { ...infinite, pages: nextPages };
+      }
+      return touched ? { ...infinite, pages } : old;
+    }
     if (!Array.isArray(old)) return old;
     const list = old as T[];
     const idx = list.findIndex((r) => r.id === reservation.id);

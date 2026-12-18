@@ -116,8 +116,19 @@ const Reservations = () => {
   const [pageSize, setPageSize] = useState<number>(20);
   const [sortBy, setSortBy] = useState<"recent" | "checkin_asc" | "checkin_desc">("recent");
 
-  const { reservations, isLoading, refetch, checkIn, checkOut, cancelReservation, updateReservation, replaceReservationRoom, confirmPreregistration } =
-    useReservations({ listQueryEnabled: activeTab !== "map" });
+  const {
+    reservations,
+    isLoading,
+    isFetchingMore,
+    listFullyLoaded,
+    refetch,
+    checkIn,
+    checkOut,
+    cancelReservation,
+    updateReservation,
+    replaceReservationRoom,
+    confirmPreregistration,
+  } = useReservations({ listQueryEnabled: activeTab !== "map" });
   const { canCreate, canUpdate, canDelete } = usePermissions();
   
   // Buscar pendências para mostrar indicador
@@ -589,16 +600,22 @@ const Reservations = () => {
               </div>
             </div>
 
-        {isLoading ? (
+        {isLoading && reservations.length === 0 ? (
           <div className="flex items-center justify-center py-8">
             <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
-        ) : sortedReservations.length === 0 ? (
+        ) : sortedReservations.length === 0 && listFullyLoaded ? (
           <div className="text-center py-8 text-muted-foreground">
             Nenhuma reserva encontrada
           </div>
         ) : (
           <>
+          {(isFetchingMore || !listFullyLoaded) && (
+            <div className="mb-3 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin flex-shrink-0" />
+              <span>Carregando mais reservas em segundo plano… ({reservations.length} já disponíveis)</span>
+            </div>
+          )}
           <div className="mb-3 flex items-center justify-between text-sm text-muted-foreground">
             <span>
               Mostrando {Math.min((page - 1) * pageSize + 1, sortedReservations.length)}-
