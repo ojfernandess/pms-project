@@ -20,9 +20,15 @@ describe("reservationMapVirtualRows", () => {
     expect(rows.map((r) => r.kind)).toEqual(["category", "room", "room"]);
   });
 
-  it("places establishment parking after building lodging categories", () => {
+  it("places establishment parking after hotel categories and before buildings", () => {
     const rows = buildReservationMapVirtualRows(
       [
+        {
+          id: "lodging-est",
+          building_id: null,
+          category_kind: "lodging",
+          rooms: [{ id: "r0" }],
+        },
         {
           id: "park-est",
           building_id: null,
@@ -37,16 +43,15 @@ describe("reservationMapVirtualRows", () => {
           rooms: [{ id: "r1" }],
         },
       ],
-      new Set(["lodging-b1", "park-est"]),
+      new Set(["lodging-est", "lodging-b1", "park-est"]),
       new Set(["b1"]),
     );
-    const kinds = rows.map((r) => r.kind);
-    const lodgingIdx = kinds.indexOf("category");
-    const estParkingHeaderIdx = kinds.findIndex(
-      (k, i) => k === "parking_header" && rows[i].key === "parking-section-est",
-    );
-    expect(lodgingIdx).toBeGreaterThanOrEqual(0);
-    expect(estParkingHeaderIdx).toBeGreaterThan(lodgingIdx);
+    const estParkingHeaderIdx = rows.findIndex((r) => r.key === "parking-section-est");
+    const buildingHeaderIdx = rows.findIndex((r) => r.kind === "building_header");
+    const estLodgingIdx = rows.findIndex((r) => r.kind === "category" && r.categoryId === "lodging-est");
+    expect(estLodgingIdx).toBeGreaterThanOrEqual(0);
+    expect(estParkingHeaderIdx).toBeGreaterThan(estLodgingIdx);
+    expect(buildingHeaderIdx).toBeGreaterThan(estParkingHeaderIdx);
   });
 
   it("omits rooms when category is collapsed", () => {

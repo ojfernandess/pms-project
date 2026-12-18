@@ -88,6 +88,14 @@ export function buildReservationMapVirtualRows(
     appendCategoryRows(rows, category, expandedCategories);
   }
 
+  appendParkingBlock(
+    rows,
+    "Estacionamento — estabelecimento",
+    "parking-section-est",
+    noBuildingSplit.parking,
+    expandedCategories,
+  );
+
   const buildingEntries = [...byBuilding.entries()].filter(([buildingId]) => buildingId !== null);
 
   for (const [buildingId, buildingCategories] of buildingEntries) {
@@ -114,15 +122,6 @@ export function buildReservationMapVirtualRows(
       expandedCategories,
     );
   }
-
-  /** Estacionamento sem prédio: depois de todas as categorias de hospedagem (evita ficar acima dos prédios). */
-  appendParkingBlock(
-    rows,
-    "Estacionamento — estabelecimento",
-    "parking-section-est",
-    noBuildingSplit.parking,
-    expandedCategories,
-  );
 
   return rows;
 }

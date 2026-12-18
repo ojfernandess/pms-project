@@ -4484,11 +4484,19 @@ export const ReservationCalendarMap = ({
                 result.push(renderCategory(category));
               });
 
+              if (noBuildingSplit.parking.length > 0) {
+                result.push(
+                  renderParkingSectionHeader("Estacionamento — estabelecimento", "parking-section-est"),
+                );
+                noBuildingSplit.parking.forEach((category: any) => {
+                  result.push(renderCategory(category));
+                });
+              }
+
               const buildingCategoryEntries = Array.from(categoriesByBuilding.entries()).filter(
                 ([buildingId]) => buildingId !== null,
               );
 
-              // Prédios (hospedagem + estacionamento do prédio); estacionamento do estabelecimento fica por último
               buildingCategoryEntries.forEach(([buildingId, buildingCategories]) => {
                   const buildingInfo = buildingInfoMap.get(buildingId);
                   const buildingName = buildingInfo?.name || `Prédio ${buildingId.substring(0, 8)}`;
@@ -4557,15 +4565,6 @@ export const ReservationCalendarMap = ({
                     </div>
                   );
                 });
-
-              if (noBuildingSplit.parking.length > 0) {
-                result.push(
-                  renderParkingSectionHeader("Estacionamento — estabelecimento", "parking-section-est"),
-                );
-                noBuildingSplit.parking.forEach((category: any) => {
-                  result.push(renderCategory(category));
-                });
-              }
               
               if (mapVirtualizeActive) {
                 return (
