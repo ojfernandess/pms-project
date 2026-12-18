@@ -67,7 +67,7 @@ const PendingReservations = () => {
   const { establishmentId } = useParams<{ establishmentId?: string }>();
   const { selectedEstablishment } = useEstablishment();
   const { cancelReservation } = useReservationActions();
-  const { newOTAReservations, newCounterReservations, noCheckIn, overbookings, overbookingResolvedOperational, channexModified, channexCancelled, channexModifiedCompleted, channexCancelledCompleted, isLoading, refetch, markPendingAsResolved, isMarkingResolved, acceptChannexRevision, isAcceptingChannexRevision } =
+  const { newOTAReservations, newCounterReservations, noCheckIn, overbookings, overbookingResolvedOperational, channexModified, channexCancelled, channexModifiedCompleted, channexCancelledCompleted, isLoading, refetch, markPendingAsResolved, isMarkingResolved, clearAllNoCheckInPending, isClearingAllNoCheckIn, acceptChannexRevision, isAcceptingChannexRevision } =
     usePendingReservations();
   const [selectedOverbooking, setSelectedOverbooking] = useState<any | null>(null);
   const [splitDialogOpen, setSplitDialogOpen] = useState(false);
@@ -195,6 +195,19 @@ const PendingReservations = () => {
       },
     });
   };
+
+  const handleClearAllNoCheckIn = () => {
+    if (noCheckIn.length === 0) return;
+    const count = noCheckIn.length;
+    const message =
+      count === 1
+        ? "Limpar a notificação de hóspede sem check-in? A reserva continua ativa; só some da lista de pendências."
+        : `Limpar todas as ${count} notificações de hóspedes sem check-in? As reservas continuam ativas; só saem da lista de pendências.`;
+    if (!window.confirm(message)) return;
+    clearAllNoCheckInPending(noCheckIn.map((r: { id: string }) => r.id));
+  };
+
+  const pendingActionDisabled = isMarkingResolved || isClearingAllNoCheckIn;
 
   return (
     <div className="space-y-6">
@@ -567,9 +580,27 @@ const PendingReservations = () => {
         <TabsContent value="no-checkin">
           <Card>
             <div className="p-6">
-              <div className="flex items-center gap-2 mb-4">
-                <User className="h-5 w-5" />
-                <h2 className="text-xl font-semibold">Hóspedes Sem Check-in</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="flex items-center gap-2">
+                  <User className="h-5 w-5" />
+                  <h2 className="text-xl font-semibold">Hóspedes Sem Check-in</h2>
+                </div>
+                {noCheckIn.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={handleClearAllNoCheckIn}
+                    disabled={pendingActionDisabled}
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    {isClearingAllNoCheckIn ? (
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                    ) : (
+                      <XCircle className="h-4 w-4 mr-2" />
+                    )}
+                    Limpar todas as notificações
+                  </Button>
+                )}
               </div>
 
               {isLoading ? (
@@ -652,7 +683,7 @@ const PendingReservations = () => {
                               variant="outline"
                               size="sm"
                               onClick={() => markPendingAsResolved(reservation.id)}
-                              disabled={isMarkingResolved}
+                              disabled={pendingActionDisabled}
                               className="text-green-600 hover:text-green-700 hover:bg-green-50"
                             >
                               <Check className="h-4 w-4 mr-1" />

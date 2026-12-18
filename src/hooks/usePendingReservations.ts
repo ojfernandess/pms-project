@@ -791,6 +791,55 @@ export const usePendingReservations = () => {
     },
   });
 
+  const clearAllNoCheckInPending = useMutation({
+    mutationFn: async (reservationIds: string[]) => {
+      const establishmentId = getEstablishmentId();
+      if (!establishmentId) throw new Error("Estabelecimento não encontrado");
+      if (reservationIds.length === 0) return 0;
+
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      const resolvedAt = new Date().toISOString();
+
+      const { error } = await supabase
+        .from("reservations")
+        .update({
+          pending_resolved_at: resolvedAt,
+          pending_resolved_by: user?.id || null,
+        })
+        .in("id", reservationIds)
+        .eq("establishment_id", establishmentId)
+        .is("pending_resolved_at", null);
+
+      if (error) throw error;
+
+      try {
+        await logActivity({
+          actionType: "resolved",
+          entityType: "pending",
+          entityId: establishmentId,
+          description: `${reservationIds.length} pendência(s) de hóspedes sem check-in limpas`,
+        });
+      } catch (logError) {
+        console.error("Erro ao registrar log de limpeza em lote:", logError);
+      }
+
+      return reservationIds.length;
+    },
+    onSuccess: (count) => {
+      queryClient.invalidateQueries({ queryKey: ["pending"] });
+      toast.success(
+        count === 1
+          ? "1 notificação limpa"
+          : `${count} notificações limpas`
+      );
+    },
+    onError: (error: any) => {
+      toast.error(error.message || "Erro ao limpar notificações");
+    },
+  });
+
   const acceptChannexRevision = useMutation({
     mutationFn: async (args: {
       revisionId: string;
@@ -925,6 +974,8 @@ export const usePendingReservations = () => {
       channexRevisionsQuery.isLoading,
     markPendingAsResolved: markPendingAsResolved.mutate,
     isMarkingResolved: markPendingAsResolved.isPending,
+    clearAllNoCheckInPending: clearAllNoCheckInPending.mutate,
+    isClearingAllNoCheckIn: clearAllNoCheckInPending.isPending,
     acceptChannexRevision: acceptChannexRevision.mutate,
     isAcceptingChannexRevision: acceptChannexRevision.isPending,
     refetch: () => {
