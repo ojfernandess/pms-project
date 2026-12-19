@@ -668,9 +668,28 @@ BEGIN
   END IF;
 END $$;
 
-GRANT EXECUTE ON FUNCTION register_receivable_settlement TO authenticated;
-GRANT EXECUTE ON FUNCTION register_payable_settlement TO authenticated;
-GRANT EXECUTE ON FUNCTION register_receivable_settlement_batch TO authenticated;
+-- Várias assinaturas após 20261218150000 (p_bank_account_id); GRANT sem args falha se houver overload.
+DO $$
+DECLARE
+  fn text;
+  rec record;
+BEGIN
+  FOREACH fn IN ARRAY ARRAY[
+    'register_receivable_settlement',
+    'register_payable_settlement',
+    'register_receivable_settlement_batch'
+  ]
+  LOOP
+    FOR rec IN
+      SELECT p.oid::regprocedure AS sig
+      FROM pg_proc p
+      JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE n.nspname = 'public' AND p.proname = fn
+    LOOP
+      EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO authenticated', rec.sig);
+    END LOOP;
+  END LOOP;
+END $$;
 
 COMMENT ON TABLE public.financial_title_settlements IS
   'Quitações parciais/integrais de títulos AR/AP — histórico imutável com estorno por reversão.';

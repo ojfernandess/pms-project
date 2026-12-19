@@ -52,6 +52,27 @@ cd /app
 2. Painel **Migração AR** → *Gerar prévia* → conferir → *Aplicar correção* (por estabelecimento).  
 3. Testes: `npx vitest run src/lib/financial/`
 
+## Extrato consolidado / Conciliação (`2026121815*`)
+
+Pacote **contas compartilhadas** (após fases 1–6):
+
+1. `20261218150000_bank_accounts_shared_establishments.sql` — `get_bank_account_statement`, quitação com conta destino  
+2. `20261218160000_bank_sharing_edit_reconcile_transfers.sql`  
+3. `20261218170000_intercompany_ui_manual_reconcile.sql`  
+
+Se `apply-financial-ar-ap.sh` parar na fase 2 com `function name "register_receivable_settlement" is not unique`, a fase 2 já rodou antes e existe overload com `p_bank_account_id`. **As migrações 20261218* não chegaram a aplicar.** No container:
+
+```bash
+cd /app
+PSQL="$(node ./scripts/print-database-url-libpq.mjs)"
+psql "$PSQL" -v ON_ERROR_STOP=1 -f ./scripts/migration/financial_ar_ap/20261219120000_apply_bank_shared_grants_repair.sql
+psql "$PSQL" -v ON_ERROR_STOP=1 -f ./scripts/migration/financial_ar_ap/20261218150000_bank_accounts_shared_establishments.sql
+psql "$PSQL" -v ON_ERROR_STOP=1 -f ./scripts/migration/financial_ar_ap/20261218160000_bank_sharing_edit_reconcile_transfers.sql
+psql "$PSQL" -v ON_ERROR_STOP=1 -f ./scripts/migration/financial_ar_ap/20261218170000_intercompany_ui_manual_reconcile.sql
+```
+
+Conferir: `SELECT routine_name FROM information_schema.routines WHERE routine_name = 'get_bank_account_statement';`
+
 ## Verificação rápida
 
 ```sql
