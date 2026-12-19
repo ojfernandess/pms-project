@@ -1,4 +1,9 @@
 import { supabase } from "@/integrations/supabase/client";
+import {
+  normalizeJsonbArray,
+  parseJsonValue,
+  supabaseRpcErrorMessage,
+} from "@/lib/supabaseRpcError";
 
 export type BankSharingScope = "exclusive" | "selected" | "company";
 
@@ -47,6 +52,24 @@ export type BankAccountStatement = {
   movements: BankAccountStatementMovement[];
 };
 
+function parseBankAccountStatement(data: unknown): BankAccountStatement | null {
+  const raw = parseJsonValue(data);
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const movements = normalizeJsonbArray<BankAccountStatementMovement>(o.movements);
+  if (!o.bank_account_id) return null;
+  return {
+    bank_account_id: String(o.bank_account_id),
+    start_date: String(o.start_date ?? ""),
+    end_date: String(o.end_date ?? ""),
+    opening_balance: Number(o.opening_balance ?? 0),
+    total_inflows: Number(o.total_inflows ?? 0),
+    total_outflows: Number(o.total_outflows ?? 0),
+    current_balance: Number(o.current_balance ?? 0),
+    movements,
+  };
+}
+
 export function formatBankAccountLabel(account: Pick<EstablishmentBankAccount, "bank_name" | "agency_number" | "account_number" | "is_shared">): string {
   const base = `${account.bank_name} — Ag ${account.agency_number} / Cc ${account.account_number}`;
   return account.is_shared ? `${base} (compartilhada)` : base;
@@ -65,11 +88,9 @@ export async function listBankAccountsForEstablishment(
       }
       throw error;
     }
-    const rows = (data || []) as EstablishmentBankAccount[];
-    return { success: true, data: rows };
+    return { success: true, data: normalizeJsonbArray<EstablishmentBankAccount>(data) };
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    return { success: false, error: message };
+    return { success: false, error: supabaseRpcErrorMessage(error) };
   }
 }
 
@@ -90,10 +111,16 @@ export async function getBankAccountStatement(
       p_reconciliation_status: null,
     });
     if (error) throw error;
-    return { success: true, data: data as BankAccountStatement };
+    const statement = parseBankAccountStatement(data);
+    if (!statement) {
+      return {
+        success: false,
+        error: "Resposta inválida do extrato (get_bank_account_statement)",
+      };
+    }
+    return { success: true, data: statement };
   } catch (error: unknown) {
-    const message = error instanceof Error ? error.message : String(error);
-    return { success: false, error: message };
+    return { success: false, error: supabaseRpcErrorMessage(error) };
   }
 }
 

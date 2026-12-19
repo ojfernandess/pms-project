@@ -23,6 +23,7 @@ import { formatCurrency } from "@/lib/financialUtils";
 import { format } from "date-fns";
 import { useEstablishment } from "@/contexts/EstablishmentContext";
 import { getBankAccountStatement } from "@/services/financial/sharedBankAccountService";
+import { supabaseRpcErrorMessage } from "@/lib/supabaseRpcError";
 
 type Props = {
   bankAccountId: string;
@@ -69,10 +70,24 @@ export function BankAccountStatementPanel({ bankAccountId }: Props) {
   }
 
   if (error || !data) {
+    const detail = error ? supabaseRpcErrorMessage(error) : "Resposta vazia";
+    const migrationHint =
+      detail.includes("não disponível") ||
+      detail.includes("não encontrada") ||
+      detail.includes("Resposta inválida");
     return (
-      <Card className="p-4 text-sm text-muted-foreground">
-        Extrato consolidado indisponível. Aplique a migração{" "}
-        <code className="text-xs">20261218150000_bank_accounts_shared_establishments.sql</code>.
+      <Card className="p-4 text-sm text-muted-foreground space-y-2">
+        <p>
+          <span className="font-medium text-foreground">Extrato consolidado indisponível:</span> {detail}
+        </p>
+        {migrationHint && (
+          <p>
+            Se a função ainda não existir no Postgres, aplique{" "}
+            <code className="text-xs">20261218150000_bank_accounts_shared_establishments.sql</code> e confira se o{" "}
+            <strong>backend</strong> (myapi) foi redeployado com as RPCs financeiras em{" "}
+            <code className="text-xs">data.service.ts</code>.
+          </p>
+        )}
       </Card>
     );
   }

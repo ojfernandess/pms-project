@@ -242,6 +242,10 @@ export class DataService {
           const rows = await tx.$queryRawUnsafe<{ data: unknown }[]>(`SELECT COALESCE(jsonb_agg(to_jsonb(t)), '[]'::jsonb) AS data FROM ${call} t`, ...values);
           return rows[0]?.data ?? [];
         }
+        if (retType === "jsonb" || retType === "json") {
+          const rows = await tx.$queryRawUnsafe<{ data: unknown }[]>(`SELECT ${call} AS data`, ...values);
+          return rows[0]?.data ?? null;
+        }
         const rows = await tx.$queryRawUnsafe<{ data: unknown }[]>(`SELECT to_jsonb(${call}) AS data`, ...values);
         return rows[0]?.data ?? null;
       });

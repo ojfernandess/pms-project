@@ -1,26 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-
-function rpcFailureMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (error && typeof error === "object" && "message" in error) {
-    const message = (error as { message: unknown }).message;
-    if (typeof message === "string" && message.length > 0) return message;
-  }
-  return "Erro ao chamar o servidor";
-}
-
-function normalizeJsonbRows<T>(data: unknown): T[] {
-  if (Array.isArray(data)) return data as T[];
-  if (typeof data === "string") {
-    try {
-      const parsed = JSON.parse(data) as unknown;
-      return Array.isArray(parsed) ? (parsed as T[]) : [];
-    } catch {
-      return [];
-    }
-  }
-  return [];
-}
+import { normalizeJsonbArray, supabaseRpcErrorMessage } from "@/lib/supabaseRpcError";
 
 export type IntercompanyEntry = {
   id: string;
@@ -55,9 +34,9 @@ export async function listIntercompanyEntries(filters?: {
       p_limit: filters?.limit ?? 100,
     });
     if (error) throw error;
-    return { success: true, data: normalizeJsonbRows<IntercompanyEntry>(data) };
+    return { success: true, data: normalizeJsonbArray<IntercompanyEntry>(data) };
   } catch (error: unknown) {
-    return { success: false, error: rpcFailureMessage(error) };
+    return { success: false, error: supabaseRpcErrorMessage(error) };
   }
 }
 
@@ -73,6 +52,6 @@ export async function settleIntercompanyEntry(
     if (error) throw error;
     return { success: true };
   } catch (error: unknown) {
-    return { success: false, error: rpcFailureMessage(error) };
+    return { success: false, error: supabaseRpcErrorMessage(error) };
   }
 }
