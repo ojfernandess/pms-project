@@ -690,7 +690,7 @@ BEGIN
     AND m.effective_date BETWEEN v_start AND v_end
     AND (p_origin_establishment_id IS NULL OR m.establishment_id = p_origin_establishment_id);
 
-  SELECT COALESCE(jsonb_agg(row_to_json(x)::jsonb ORDER BY x.effective_date DESC, x.created_at DESC), '[]'::jsonb)
+  SELECT COALESCE(jsonb_agg(row_to_json(x)::jsonb ORDER BY x.effective_date DESC, x.id DESC), '[]'::jsonb)
   INTO v_rows
   FROM (
     SELECT
