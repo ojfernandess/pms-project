@@ -27,7 +27,8 @@ for f in \
   20251118195000_financial_legacy_migration_phase6.sql \
   20261218150000_bank_accounts_shared_establishments.sql \
   20261218160000_bank_sharing_edit_reconcile_transfers.sql \
-  20261218170000_intercompany_ui_manual_reconcile.sql
+  20261218170000_intercompany_ui_manual_reconcile.sql \
+  20261219180000_payment_bank_reconciliation_sync.sql
 do
   path="$MIG_DIR/$f"
   if [ ! -f "$path" ]; then

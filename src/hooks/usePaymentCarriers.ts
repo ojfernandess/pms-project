@@ -68,6 +68,7 @@ export const usePaymentCarriers = () => {
       description: string;
       agency?: string;
       account?: string;
+      bank_account_id?: string | null;
       is_active?: boolean;
     }) => {
       const establishmentId = getSelectedEstablishmentId();

@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { usePaymentCarriers } from "@/hooks/usePaymentCarriers";
+import { EstablishmentBankAccountSelect } from "@/components/financial/EstablishmentBankAccountSelect";
 import { Loader2 } from "lucide-react";
 
 interface PaymentCarrierDialogProps {
@@ -27,6 +28,7 @@ export const PaymentCarrierDialog = ({
     description: "",
     agency: "",
     account: "",
+    bank_account_id: "" as string,
     is_active: true,
   });
 
@@ -39,6 +41,7 @@ export const PaymentCarrierDialog = ({
           description: carrier.description || "",
           agency: carrier.agency || "",
           account: carrier.account || "",
+          bank_account_id: carrier.bank_account_id || "",
           is_active: carrier.is_active ?? true,
         });
       }
@@ -48,6 +51,7 @@ export const PaymentCarrierDialog = ({
         description: "",
         agency: "",
         account: "",
+        bank_account_id: "",
         is_active: true,
       });
     }
@@ -65,10 +69,15 @@ export const PaymentCarrierDialog = ({
         throw new Error("Descrição é obrigatória");
       }
 
+      const payload = {
+        ...formData,
+        bank_account_id: formData.bank_account_id || null,
+      };
+
       if (carrierId) {
-        await updateCarrier({ id: carrierId, ...formData });
+        await updateCarrier({ id: carrierId, ...payload });
       } else {
-        await createCarrier(formData);
+        await createCarrier(payload);
       }
 
       onSuccess();
@@ -110,6 +119,21 @@ export const PaymentCarrierDialog = ({
               required
             />
           </div>
+
+          <EstablishmentBankAccountSelect
+            label="Conta bancária (conciliação)"
+            emptyLabel="Não vincular — usar agência/conta abaixo"
+            value={formData.bank_account_id || "_none"}
+            onValueChange={(v) =>
+              setFormData((prev) => ({
+                ...prev,
+                bank_account_id: v === "_none" ? "" : v,
+              }))
+            }
+          />
+          <p className="text-xs text-muted-foreground -mt-2">
+            Vincule à conta cadastrada em Conciliação para pagamentos PIX/dia 0 aparecerem nos totais.
+          </p>
 
           <div className="grid grid-cols-2 gap-4">
             <div>

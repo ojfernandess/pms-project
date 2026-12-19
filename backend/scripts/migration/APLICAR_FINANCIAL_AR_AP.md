@@ -73,6 +73,8 @@ psql "$PSQL" -v ON_ERROR_STOP=1 -f ./scripts/migration/financial_ar_ap/202612181
 
 Conferir: `SELECT routine_name FROM information_schema.routines WHERE routine_name = 'get_bank_account_statement';`
 
+4. `20261219180000_payment_bank_reconciliation_sync.sql` — pagamentos de reserva (portador → conta) geram linhas em `bank_reconciliation` (PIX com 0 dias → conciliado automático ao pagamento).
+
 ## Verificação rápida
 
 ```sql
